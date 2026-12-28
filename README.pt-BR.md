@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/duck-white.svg">
-    <img alt="Quack" src="docs/readme/duck-black.svg" width="104">
+    <source media="(prefers-color-scheme: dark)" srcset="site/assets/duck-white.svg">
+    <img alt="Quack" src="site/assets/duck-black.svg" width="104">
   </picture>
 </p>
 
@@ -22,7 +22,7 @@ O Quack mostra os arquivos em colunas, como o Finder do Mac. Você aperta espaç
 curl -fsSL https://raw.githubusercontent.com/pedronalis/quack-fm/main/install.sh | sh
 ```
 
-<p align="center"><img alt="Quack na vista de colunas: a barra lateral, três colunas de pastas e uma pintura na prévia à direita" src="docs/readme/columns.webp" width="900"></p>
+<p align="center"><img alt="Quack na vista de colunas: a barra lateral, três colunas de pastas e uma pintura na prévia à direita" src="site/assets/pt/columns.webp" width="900"></p>
 
 É um binário só, de uns 28 MB, feito em Rust com egui. GPL-3.0-or-later, sem anúncio, sem telemetria, e o app nunca acessa a internet sozinho.
 
@@ -66,11 +66,11 @@ Vídeo em H.264 pede mais um pacote na maioria das distribuições:
 
 De `Ctrl+1` a `Ctrl+4` você troca entre colunas, lista, ícones e galeria. O painel da direita mostra a prévia e os detalhes do que está selecionado, e `Alt+P` esconde o painel. `Ctrl+T` abre uma aba e `F3` põe duas pastas lado a lado, com um comando que compara as duas.
 
-<p align="center"><img alt="Vista de galeria: uma pintura grande em cima e uma faixa de miniaturas embaixo" src="docs/readme/gallery.webp" width="900"></p>
+<p align="center"><img alt="Vista de galeria: uma pintura grande em cima e uma faixa de miniaturas embaixo" src="site/assets/pt/gallery.webp" width="900"></p>
 
 Tem tema escuro e claro. Nas configurações dá para mudar tamanho do texto, densidade, escala da interface até 200% e alto contraste.
 
-<p align="center"><img alt="Vista de ícones no tema claro, com gravuras japonesas" src="docs/readme/light.webp" width="900"></p>
+<p align="center"><img alt="Vista de ícones no tema claro, com uma pasta de pinturas e uma delas na prévia à direita" src="site/assets/pt/light.webp" width="900"></p>
 
 ## Espaço abre a prévia
 
@@ -87,7 +87,7 @@ As setas passam para o próximo arquivo sem fechar a janela.
 | ZIP, TAR, 7z, RAR, ISO | Os arquivos de dentro, sem extrair |
 | EPUB, fontes, torrents | Capa, título e autor; uma amostra da fonte; os arquivos e trackers |
 
-<p align="center"><img alt="Quick Look com uma pintura numa janela grande por cima da lista de arquivos" src="docs/readme/quick-look.webp" width="900"></p>
+<p align="center"><img alt="Quick Look com uma pintura numa janela grande por cima da lista de arquivos" src="site/assets/pt/quick-look.webp" width="900"></p>
 
 ## Busca
 
@@ -99,7 +99,7 @@ tipo:imagem tamanho:>10mb tag:vermelho
 ext:rs -target
 ```
 
-<p align="center"><img alt="Resultado da busca por imagens grandes em todas as pastas indexadas" src="docs/readme/search.webp" width="900"></p>
+<p align="center"><img alt="Resultado da busca por imagens grandes em todas as pastas indexadas" src="site/assets/pt/search.webp" width="900"></p>
 
 O campo Conteúdo procura dentro dos arquivos de texto com o ripgrep e dentro dos PDFs com o pdftotext, e diz em que página do PDF está. Ele lê os arquivos na hora da busca e não guarda nada.
 
@@ -222,7 +222,7 @@ O Quack chama estes programas quando estão instalados. Se um deles falta, só p
 
 ## Onde fica cada coisa
 
-| | |
+| O quê | Onde |
 |---|---|
 | Configurações | `~/.config/quack/config.toml` |
 | Índice e histórico do desfazer | `~/.local/share/quack/` |

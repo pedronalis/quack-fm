@@ -22,7 +22,7 @@ provides=('quack-fm')
 conflicts=('quack-fm')
 options=('!strip' '!debug')
 source=("quack-fm-$pkgver.tar.gz::$url/releases/download/v$pkgver/quack-x86_64-linux.tar.gz")
-sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')
+sha256sums=('7a0b5362d39353e8a68e7dc987b1653cac8bc4dff253139fdeab1f3f3261a5ae')
 
 package() {
   cd quack-x86_64-linux

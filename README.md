@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/duck-white.svg">
-    <img alt="Quack" src="docs/readme/duck-black.svg" width="104">
+    <source media="(prefers-color-scheme: dark)" srcset="site/assets/duck-white.svg">
+    <img alt="Quack" src="site/assets/duck-black.svg" width="104">
   </picture>
 </p>
 
@@ -22,7 +22,7 @@ Quack browses files in columns, like the Finder on a Mac. Press Space and the se
 curl -fsSL https://raw.githubusercontent.com/pedronalis/quack-fm/main/install.sh | sh
 ```
 
-<p align="center"><img alt="Quack in column view: the sidebar, three columns of folders and a painting previewed on the right" src="docs/readme/columns.webp" width="900"></p>
+<p align="center"><img alt="Quack in column view: the sidebar, three columns of folders and a painting previewed on the right" src="site/assets/columns.webp" width="900"></p>
 
 It's one binary of about 28 MB, written in Rust with egui. GPL-3.0-or-later, no ads, no telemetry, and the app never goes online by itself.
 
@@ -66,11 +66,11 @@ H.264 video needs one more package on most distributions:
 
 `Ctrl+1` to `Ctrl+4` switch between columns, list, icons and gallery. The panel on the right shows the preview and the details of what's selected, and `Alt+P` hides it. `Ctrl+T` opens a tab and `F3` puts two folders side by side, with a command that compares them.
 
-<p align="center"><img alt="Gallery view: a large painting on top and a strip of thumbnails below" src="docs/readme/gallery.webp" width="900"></p>
+<p align="center"><img alt="Gallery view: a large painting on top and a strip of thumbnails below" src="site/assets/gallery.webp" width="900"></p>
 
 There's a dark theme and a light one. Settings also has text size, density, interface scale up to 200% and high contrast.
 
-<p align="center"><img alt="Icon view in the light theme, with Japanese woodblock prints" src="docs/readme/light.webp" width="900"></p>
+<p align="center"><img alt="Icon view in the light theme, with a folder of paintings and one of them previewed on the right" src="site/assets/light.webp" width="900"></p>
 
 ## Press Space to preview
 
@@ -87,7 +87,7 @@ The arrow keys go to the next file without closing the window.
 | ZIP, TAR, 7z, RAR, ISO | The files inside, without extracting |
 | EPUB, fonts, torrents | Cover, title and author; a sample of the font; the files and trackers |
 
-<p align="center"><img alt="Quick Look showing a painting in a large window over the file list" src="docs/readme/quick-look.webp" width="900"></p>
+<p align="center"><img alt="Quick Look showing a painting in a large window over the file list" src="site/assets/quick-look.webp" width="900"></p>
 
 ## Search
 
@@ -99,7 +99,7 @@ kind:image size:>10mb tag:red
 ext:rs -target
 ```
 
-<p align="center"><img alt="Search results for large pictures, across every indexed folder" src="docs/readme/search.webp" width="900"></p>
+<p align="center"><img alt="Search results for large pictures, across every indexed folder" src="site/assets/search.webp" width="900"></p>
 
 The Content field looks inside text files with ripgrep and inside PDFs with pdftotext, and tells you the PDF page. It reads the files when you search and stores nothing.
 
@@ -222,7 +222,7 @@ Quack calls these programs when they're installed. When one is missing, only wha
 
 ## Where things are
 
-| | |
+| What | Where |
 |---|---|
 | Settings | `~/.config/quack/config.toml` |
 | Index and undo history | `~/.local/share/quack/` |

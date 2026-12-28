@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quack: gerenciador de arquivos para Linux com colunas e Quick Look</title>
+  <meta name="description" content="O Quack é um gerenciador de arquivos para Linux que navega em colunas, como o Finder. Espaço abre a prévia de imagem, vídeo, PDF e documento. Rust e egui, GPL-3.0.">
+  <link rel="canonical" href="https://pedronalis.github.io/quack-fm/pt-BR/">
+  <link rel="alternate" hreflang="en" href="https://pedronalis.github.io/quack-fm/">
+  <link rel="alternate" hreflang="pt-BR" href="https://pedronalis.github.io/quack-fm/pt-BR/">
+  <link rel="alternate" hreflang="x-default" href="https://pedronalis.github.io/quack-fm/">
+  <link rel="icon" type="image/svg+xml" href="../assets/icon.svg">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="pt_BR">
+  <meta property="og:url" content="https://pedronalis.github.io/quack-fm/pt-BR/">
+  <meta property="og:title" content="Quack: gerenciador de arquivos para Linux com colunas e Quick Look">
+  <meta property="og:description" content="O Quack é um gerenciador de arquivos para Linux que navega em colunas, como o Finder. Espaço abre a prévia de imagem, vídeo, PDF e documento. Rust e egui, GPL-3.0.">
+  <meta property="og:image" content="https://pedronalis.github.io/quack-fm/assets/social.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="preload" as="font" type="font/woff2" href="../assets/geist-500.woff2" crossorigin>
+  <link rel="stylesheet" href="../assets/style.css">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Quack", "description": "O Quack é um gerenciador de arquivos para Linux que navega em colunas, como o Finder. Espaço abre a prévia de imagem, vídeo, PDF e documento. Rust e egui, GPL-3.0.", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Linux x86_64", "inLanguage": ["en", "pt-BR"], "url": "https://pedronalis.github.io/quack-fm/pt-BR/", "downloadUrl": "https://github.com/pedronalis/quack-fm/releases/latest", "license": "https://www.gnu.org/licenses/gpl-3.0.html", "screenshot": "https://pedronalis.github.io/quack-fm/assets/social.png", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/quack-fm/pt-BR/">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="../assets/duck-white.svg">
+        <img src="../assets/duck-black.svg" alt="" width="30" height="23">
+      </picture>
+      Quack
+    </a>
+    <nav aria-label="Idioma e código">
+      <a href="/quack-fm/" hreflang="en" lang="en">English</a>
+      <a href="/quack-fm/pt-BR/" hreflang="pt-BR" lang="pt-BR" aria-current="page">Português</a>
+      <a href="https://github.com/pedronalis/quack-fm">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <h1>Um gerenciador de arquivos para Linux com colunas e Quick Look</h1>
+      <p>As pastas abrem lado a lado em colunas, e a tecla espaço mostra a prévia do arquivo selecionado.</p>
+      <div class="command">
+        <code tabindex="0">curl -fsSL https://raw.githubusercontent.com/pedronalis/quack-fm/main/install.sh | sh</code>
+        <button type="button" aria-live="polite" hidden>Copiar</button>
+      </div>
+      <p class="beta">O Quack é beta e mexe em arquivo de verdade, então tenha backup.</p>
+    </div>
+
+    <div class="stage">
+      <div class="views" role="radiogroup" aria-label="Captura de tela a mostrar">
+        <label><input type="radio" name="view" value="1" checked>Colunas</label>
+        <label><input type="radio" name="view" value="2">Quick Look <kbd>Espaço</kbd></label>
+        <label><input type="radio" name="view" value="3">Busca <kbd>Ctrl F</kbd></label>
+        <label><input type="radio" name="view" value="4">Galeria <kbd>Ctrl 4</kbd></label>
+        <label><input type="radio" name="view" value="5">Claro</label>
+      </div>
+      <div class="window">
+        <img src="../assets/pt/columns.webp" alt="Quack na vista de colunas: a barra lateral, três colunas de pastas e uma pintura na prévia à direita" width="2240" height="1400" fetchpriority="high">
+        <img src="../assets/pt/quick-look.webp" alt="Quick Look mostrando uma pintura numa janela grande sobre a lista de arquivos" width="2240" height="1400" loading="lazy">
+        <img src="../assets/pt/search.webp" alt="Resultado da busca por imagens grandes em todas as pastas indexadas" width="2240" height="1400" loading="lazy">
+        <img src="../assets/pt/gallery.webp" alt="Vista de galeria: uma pintura grande em cima e uma faixa de miniaturas embaixo" width="2240" height="1400" loading="lazy">
+        <img src="../assets/pt/light.webp" alt="Vista de ícones no tema claro, com uma pasta de pinturas e uma delas na prévia à direita" width="2240" height="1400" loading="lazy">
+      </div>
+    </div>
+
+    <section class="pair">
+      <div>
+        <h2>O que o Quack não vai ter</h2>
+        <dl>
+          <div><dt>Mais temas</dt><dd>Tem um escuro e um claro.</dd></div>
+          <div><dt>Plugins</dt><dd>As ações próprias já rodam o seu comando nos arquivos selecionados.</dd></div>
+          <div><dt>Limpeza do sistema</dt><dd>Só esvazia a lixeira.</dd></div>
+          <div><dt>Mais idiomas</dt><dd>Inglês e português, porque cada tela precisa ser conferida em cada um.</dd></div>
+          <div><dt>Anúncio e telemetria</dt><dd>O app nunca acessa a internet sozinho.</dd></div>
+        </dl>
+      </div>
+      <div>
+        <h2>O que saber antes de instalar</h2>
+        <dl>
+          <div><dt>Sistema</dt><dd>Linux x86-64 com Wayland ou X11 e OpenGL, do Ubuntu 22.04, Debian 12 e Fedora 36 em diante, mais Arch e openSUSE. <a href="https://github.com/pedronalis/quack-fm/blob/main/install.sh">O script</a> instala em <code>~/.local</code>, sem root.</dd></div>
+          <div><dt>Tamanho</dt><dd>Um download de uns 12 MB e um binário só, de uns 28 MB.</dd></div>
+          <div><dt>App padrão</dt><dd>O seu gerenciador atual continua sendo o padrão. O instalador só muda isso com <code>--default</code>, e <code>--undo-default</code> devolve.</dd></div>
+          <div><dt>Desfazer</dt><dd>O Ctrl+Z desfaz mover, copiar, renomear e mandar para a lixeira. Ele não traz de volta um arquivo que você substituiu ou apagou de vez.</dd></div>
+          <div><dt>IA</dt><dd>A maior parte do código em Rust foi escrita com agentes de IA. Eu decido o que entra, testo e uso todo dia.</dd></div>
+        </dl>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <nav><a href="https://github.com/pedronalis/quack-fm">GitHub</a> <a href="https://github.com/pedronalis/quack-fm/releases">Versões</a> <a href="https://github.com/pedronalis/quack-fm/discussions">Discussions</a> <a href="https://ko-fi.com/pedronalis">Ko-fi</a></nav>
+    <p>O Quack é software livre sob a GPL-3.0-or-later. As obras nas capturas são do acervo aberto do Cleveland Museum of Art. O Quack não tem vínculo com a Apple.</p>
+  </footer>
+
+  <script>
+    const code = document.querySelector(".command code"), copy = document.querySelector(".command button");
+    copy.hidden = false;
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(code.textContent); } catch { return getSelection().selectAllChildren(code); }
+      copy.textContent = "Copiado";
+      setTimeout(() => copy.textContent = "Copiar", 1600);
+    };
+  </script>
+</body>
+</html>
