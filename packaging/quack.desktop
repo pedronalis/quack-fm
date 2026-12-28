@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Quack
+GenericName=File manager
+GenericName[pt_BR]=Gerenciador de arquivos
+Comment=Browse, preview and organize your files
+Comment[pt_BR]=Navegue, veja e organize seus arquivos
+Exec=quack %U
+Icon=quack
+Terminal=false
+Categories=System;FileTools;FileManager;
+Keywords=files;folders;explorer;finder;
+Keywords[pt_BR]=arquivos;pastas;explorador;finder;
+StartupWMClass=quack
+MimeType=inode/directory;x-directory/normal;

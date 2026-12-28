@@ -1,0 +1,19 @@
+[package]
+name = "qk-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+egui.workspace = true
+qk-core = { path = "../qk-core" }
+qk-index = { path = "../qk-index" }
+qk-media = { path = "../qk-media" }
+image.workspace = true
+
+[dev-dependencies]
+ab_glyph = "0.2"

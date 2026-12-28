@@ -1,0 +1,35 @@
+# Maintainer: Pedro Guina Saltareli <170202564+pedronalis@users.noreply.github.com>
+pkgname=quack-fm-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="File manager with column view, Quick Look previews, tags and instant search"
+arch=('x86_64')
+url="https://github.com/pedronalis/quack-fm"
+license=('GPL-3.0-or-later')
+depends=('glib2' 'glibc' 'gst-plugins-base-libs' 'gst-plugins-good' 'gstreamer' 'hicolor-icon-theme' 'libgcc' 'xdg-utils' 'zstd')
+optdepends=(
+  '7zip: list and extract 7z and rar archives'
+  'ffmpeg: convert video and sound'
+  'gst-libav: play H.264, H.265 and AAC'
+  'gvfs-smb: open network folders'
+  'imagemagick: preview HEIC, AVIF, PSD and camera RAW pictures'
+  'poppler: preview PDF files and search inside them'
+  'ripgrep: search inside files'
+  'tesseract: copy text from pictures'
+  'udisks2: mount, eject and format disks'
+)
+provides=('quack-fm')
+conflicts=('quack-fm')
+options=('!strip' '!debug')
+source=("quack-fm-$pkgver.tar.gz::$url/releases/download/v$pkgver/quack-x86_64-linux.tar.gz")
+sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')
+
+package() {
+  cd quack-x86_64-linux
+  install -Dm755 quack "$pkgdir/usr/bin/quack"
+  install -Dm644 packaging/quack.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 packaging/quack.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
+  sed 's|@QUACK_BIN@|/usr/bin/quack|' packaging/io.github.pedronalis.Quack.service |
+    install -Dm644 /dev/stdin "$pkgdir/usr/share/dbus-1/services/io.github.pedronalis.Quack.service"
+  install -Dm644 THIRD-PARTY-LICENSES.txt -t "$pkgdir/usr/share/licenses/$pkgname"
+}

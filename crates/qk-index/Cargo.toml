@@ -1,0 +1,17 @@
+[package]
+name = "qk-index"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "SQLite FTS5 index and filesystem watcher for Quack"
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2"
+qk-core = { path = "../qk-core" }
+rusqlite = { version = "0.37", features = ["bundled"] }
+notify.workspace = true
+walkdir.workspace = true

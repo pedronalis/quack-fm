@@ -1,0 +1,12 @@
+{"blockdevices": [
+  {"path": "/dev/sdx", "label": null, "fstype": null, "mountpoint": null, "size": 32015679488,
+   "tran": "usb", "hotplug": true, "parttypename": null, "model": "SanDisk", "children": [
+    {"path": "/dev/sdx1", "label": "SanDisk", "fstype": "exfat", "mountpoint": null,
+     "size": 32014630912, "tran": null, "hotplug": true, "parttypename": "Microsoft basic data"}
+  ]},
+  {"path": "/dev/sdy", "label": null, "fstype": null, "mountpoint": null, "size": 16008609792,
+   "tran": "usb", "hotplug": true, "parttypename": null, "model": "Kingston", "children": [
+    {"path": "/dev/sdy1", "label": "Vault", "fstype": "crypto_LUKS", "mountpoint": null,
+     "size": 16007561216, "tran": null, "hotplug": true, "parttypename": null}
+  ]}
+]}

@@ -1,0 +1,30 @@
+[package]
+name = "qk-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Domain model, filesystem listing, places and config for Quack"
+
+[lints]
+workspace = true
+
+[dependencies]
+xattr = "1"
+libc = "0.2"
+serde.workspace = true
+toml.workspace = true
+chrono.workspace = true
+blake3.workspace = true
+serde_json.workspace = true
+tree_magic_mini = "3"
+zip.workspace = true
+tar = "0.4"
+flate2.workspace = true
+zstd = { version = "0.13", features = ["pkg-config"] }
+lzma-rust2 = { version = "0.16", default-features = false, features = ["std", "xz", "lzip", "encoder"] }
+bzip2 = "0.6"
+tempfile = "3"
+roxmltree = "0.21"
+url = "2"
+walkdir.workspace = true

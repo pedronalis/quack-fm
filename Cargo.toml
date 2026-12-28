@@ -1,0 +1,57 @@
+[workspace]
+members = ["crates/qk-core", "crates/qk-index", "crates/qk-media", "crates/qk-ui", "crates/qk-app"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.96"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/pedronalis/quack-fm"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+# A closed terminal turns eprintln! into a panic: use qk_core::to_stderr!.
+print_stderr = "deny"
+
+[workspace.dependencies]
+libc = "0.2"
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "links", "system_fonts", "wayland", "x11", "glow"] }
+egui = "0.37"
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+chrono = "0.4"
+wl-clipboard-rs = "0.9"
+blake3 = "1"
+serde_json = "1"
+notify = "8"
+walkdir = "2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "pnm", "tiff", "ico", "tga", "hdr", "exr", "qoi", "dds", "ff"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+gstreamer = "0.25"
+gstreamer-video = "0.25"
+gstreamer-app = "0.25"
+gstreamer-pbutils = "0.25"
+kamadak-exif = "0.6"
+png = "0.18"
+resvg = { version = "0.48", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
+# zip's "deflate-flate2" names no backend; this one, pure Rust, is it.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+roxmltree = "0.21"
+
+# Dev builds of GUI apps are painfully slow without optimizing dependencies.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+# Keep panic = "unwind": qk-media::thumb isolates buggy decoders via catch_unwind.

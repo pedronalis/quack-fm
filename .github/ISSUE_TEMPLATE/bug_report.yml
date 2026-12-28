@@ -1,0 +1,33 @@
+name: Bug report
+description: Something in Quack does not work as it should.
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Quack version
+      description: Run `quack --version`.
+      placeholder: quack 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distribution and desktop
+      placeholder: Fedora 44, GNOME 51, Wayland
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what you got. A screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Terminal output
+      description: Start Quack from a terminal and paste what it prints. Remove file names you would rather not share.
+      render: text

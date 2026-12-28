@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M7.5 3H16.5A1 1 0 0 1 17.5 4V17A4 4 0 0 1 13.5 21H7.5A1 1 0 0 1 6.5 20V4A1 1 0 0 1 7.5 3Z"/>
+<path stroke-width=".75" d="M9 4.75H15A.5 .5 0 0 1 15.5 5.25V9.75A1.5 1.5 0 0 1 14 11.25H9A.5 .5 0 0 1 8.5 10.75V5.25A.5 .5 0 0 1 9 4.75Z"/>
+<rect fill="currentColor" stroke="none" x="8.05" y="14.1" width="2.4" height=".8" rx=".2"/>
+<rect fill="currentColor" stroke="none" x="8.85" y="13.3" width=".8" height="2.4" rx=".2"/>
+<circle fill="currentColor" stroke="none" cx="13.5" cy="15.25" r=".7"/>
+<circle fill="currentColor" stroke="none" cx="15.25" cy="14" r=".7"/>
+<path stroke-width=".75" d="M13.25 19.25l1.25-1.25M14.75 19.5l1.25-1.25"/>
+</svg>

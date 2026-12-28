@@ -1,0 +1,29 @@
+[package]
+name = "qk-media"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "GStreamer-backed playback for Quick Look and the thumbnail worker"
+
+[features]
+test-hooks = []
+
+[lints]
+workspace = true
+
+[dependencies]
+gstreamer.workspace = true
+gstreamer-video.workspace = true
+gstreamer-app.workspace = true
+gstreamer-pbutils.workspace = true
+kamadak-exif.workspace = true
+egui.workspace = true
+image.workspace = true
+png.workspace = true
+qk-core = { path = "../qk-core" }
+resvg.workspace = true
+zip.workspace = true
+flate2.workspace = true
+roxmltree.workspace = true
+libc.workspace = true

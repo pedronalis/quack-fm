@@ -1,0 +1,7 @@
+{"blockdevices": [
+  {"path": "/dev/sdx", "label": null, "fstype": null, "mountpoint": null, "size": 2000398934016,
+   "tran": "usb", "hotplug": true, "parttypename": null, "children": [
+    {"path": "/dev/sdx1", "label": "Archive 2019", "fstype": "ntfs", "mountpoint": null,
+     "size": 2000397795328, "tran": null, "hotplug": true, "parttypename": "Microsoft basic data"}
+  ]}
+]}
