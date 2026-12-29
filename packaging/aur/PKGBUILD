@@ -1,6 +1,6 @@
 # Maintainer: Pedro Guina Saltareli <170202564+pedronalis@users.noreply.github.com>
 pkgname=quack-fm-bin
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="File manager with column view, Quick Look previews, tags and instant search"
 arch=('x86_64')
@@ -22,7 +22,7 @@ provides=('quack-fm')
 conflicts=('quack-fm')
 options=('!strip' '!debug')
 source=("quack-fm-$pkgver.tar.gz::$url/releases/download/v$pkgver/quack-x86_64-linux.tar.gz")
-sha256sums=('7a0b5362d39353e8a68e7dc987b1653cac8bc4dff253139fdeab1f3f3261a5ae')
+sha256sums=('2476dadd5b242c6f2581fc6e1af872813fc4c9bd3adb085e920d221b4223cc24')
 
 package() {
   cd quack-x86_64-linux
