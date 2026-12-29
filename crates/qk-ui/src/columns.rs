@@ -70,7 +70,7 @@ impl Column {
             // After a refresh, a selected file that went away is not replaced
             // by whatever now sits at its place.
             let keep = if self.refreshing { None } else { self.selected };
-            self.selected = entries.iter().position(|entry| entry.name == want).or(keep);
+            self.selected = entries.iter().position(|entry| *entry.name == *want).or(keep);
         }
         // A file removed from under the cursor leaves it on its neighbour.
         self.selected = self.selected.and_then(|i| entries.len().checked_sub(1).map(|last| i.min(last)));
@@ -90,7 +90,7 @@ impl Column {
             return;
         }
         if self.want.is_none() {
-            self.want = self.selected_entry().map(|entry| entry.name.clone());
+            self.want = self.selected_entry().map(|entry| entry.name.to_os_string());
         }
         self.gen = allocate_gen();
         self.stale = true;
@@ -322,7 +322,7 @@ impl ColumnsState {
     pub fn reload_all(&mut self) {
         for column in &mut self.stack {
             if column.want.is_none() {
-                column.want = column.selected_entry().map(|entry| entry.name.clone());
+                column.want = column.selected_entry().map(|entry| entry.name.to_os_string());
             }
             column.gen = allocate_gen();
             column.load = ColumnLoad::Pending;

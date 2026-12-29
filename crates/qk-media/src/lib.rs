@@ -264,10 +264,9 @@ pub fn warm_up_fonts() {
     thumb::warm_up_fonts();
 }
 
-/// GStreamer's init is process-wide and is not safe to call while the UI thread
-/// holds egui's frame lock. [`open`] calls it on its own thread instead.
-/// Warms GStreamer up. Call this from a background thread at startup: the first
-/// `gst::init()` scans plugin registries and must not run while a frame is drawn.
+/// Starts GStreamer, once for the process. Never call it from the UI thread: the
+/// first time on a machine it looks at every plugin, for seconds. [`open_async`]
+/// calls it on a thread of its own, so the app only loads it to play something.
 pub fn warm_up() -> bool {
     use std::sync::OnceLock;
 

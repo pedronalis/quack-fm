@@ -1,6 +1,6 @@
 //! Human-readable formatting. Decimal units (1 KB = 1000 B), like the Finder.
 
-use chrono::{DateTime, Local, NaiveDate};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime};
 use std::time::SystemTime;
 
 use crate::entry::{CHILD_COUNT_CAP, Entry, EntryKind};
@@ -44,20 +44,22 @@ fn local_datetime(time: SystemTime) -> Option<DateTime<Local>> {
 }
 
 pub fn format_datetime(time: SystemTime) -> String {
-    local_datetime(time)
-        .map(|dt| dt.format(tr!("%Y-%m-%d %H:%M", "%d/%m/%Y %H:%M")).to_string())
-        .unwrap_or_else(|| "—".to_string())
+    local_datetime(time).map_or_else(|| "—".to_string(), |dt| full(dt.naive_local()))
+}
+
+pub(crate) fn full(dt: NaiveDateTime) -> String {
+    dt.format(tr!("%Y-%m-%d %H:%M", "%d/%m/%Y %H:%M")).to_string()
 }
 
 /// "Today, 14:20", "Yesterday, 19:02", or the date alone for anything older.
 pub fn format_relative(time: SystemTime) -> String {
     local_datetime(time)
-        .map(|dt| relative_to(dt, Local::now().date_naive()))
+        .map(|dt| relative_to(dt.naive_local(), Local::now().date_naive()))
         .unwrap_or_else(|| "—".to_string())
 }
 
-fn relative_to(dt: DateTime<Local>, today: NaiveDate) -> String {
-    let day = dt.date_naive();
+pub(crate) fn relative_to(dt: NaiveDateTime, today: NaiveDate) -> String {
+    let day = dt.date();
     if day == today {
         dt.format(tr!("Today, %H:%M", "Hoje, %H:%M")).to_string()
     } else if today.pred_opt() == Some(day) {
@@ -262,9 +264,9 @@ mod tests {
 
     #[test]
     fn relative_dates_name_today_and_yesterday() {
-        use chrono::TimeZone;
-        let today = NaiveDate::from_ymd_opt(2026, 10, 19).unwrap();
-        let at = |d, h, m| Local.with_ymd_and_hms(2026, 10, d, h, m, 0).unwrap();
+        let day = |d| NaiveDate::from_ymd_opt(2026, 10, d).unwrap();
+        let today = day(19);
+        let at = |d, h, m| day(d).and_hms_opt(h, m, 0).unwrap();
         assert_eq!(relative_to(at(19, 14, 20), today), "Today, 14:20");
         assert_eq!(relative_to(at(18, 19, 2), today), "Yesterday, 19:02");
         assert_eq!(relative_to(at(2, 9, 0), today), "2026-10-02");

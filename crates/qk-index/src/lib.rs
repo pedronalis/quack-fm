@@ -1,4 +1,4 @@
-//! Global file index: SQLite + FTS5 for names, `notify` to keep it fresh.
+//! Global file index: SQLite + FTS5 for names, inotify to keep it fresh.
 //!
 //! The index is always disposable: if it is corrupt or stale, delete the file and
 //! it gets rebuilt. It is never the source of truth for file operations.
@@ -7,7 +7,7 @@
 extern crate qk_core;
 
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
@@ -25,6 +25,7 @@ use walkdir::WalkDir;
 
 mod query;
 mod schema;
+mod watcher;
 
 pub use query::{IndexHit, IndexReader, KindFilter, SearchFilter};
 pub(crate) use query::path_range;
@@ -38,6 +39,7 @@ use schema::{
 };
 #[cfg(test)]
 use schema::{from_epoch, int_to_kind, open_writer};
+use watcher::FolderWatcher;
 
 pub enum IndexEvent {
     /// A full rebuild began. Reconciliation never emits Started or Progress.
@@ -357,6 +359,8 @@ fn apply_batch(connection: &mut Connection, pending: &Pending) -> rusqlite::Resu
 }
 
 enum WatcherMsg {
+    /// One read of the watch queue, for `FolderWatcher::events`.
+    Queue(Box<[u8]>),
     Fs(notify::Result<notify::Event>),
     TagBits(Arc<TagBits>),
     Stop,
@@ -562,14 +566,19 @@ fn reconcile(
         )?;
     }
     let changes_before = connection.total_changes();
-    let mut signatures = HashMap::new();
+    let mut changed = Vec::new();
+    // The last folder entered. One that cannot be read says so right after it.
+    let mut entered: Option<(PathBuf, DirSignature)> = None;
+    let mut directories = 0usize;
     let mut pending = Pending::new(&options.tag_bits);
     let mut scanned = 0usize;
     for root in &roots {
         if !skip(root) {
             directory(root);
             if let Ok(metadata) = std::fs::metadata(root) {
-                signatures.insert(root.clone(), DirSignature::from(&metadata));
+                directories += 1;
+                let last = entered.replace((root.clone(), DirSignature::from(&metadata)));
+                keep_changed(connection, fresh, &mut changed, last)?;
             }
         }
         let mut failures = Vec::new();
@@ -592,9 +601,9 @@ fn reconcile(
                     }
                     if let Some(path) = error.path() {
                         let inaccessible = error.io_error().is_some_and(permission_denied)
-                            && signatures.get_mut(path).is_some_and(|signature| {
-                                signature.inaccessible = true;
-                                true
+                            && entered.as_mut().is_some_and(|(entered, signature)| {
+                                signature.inaccessible |= entered == path;
+                                entered == path
                             });
                         if !inaccessible {
                             failures.push(path.to_path_buf());
@@ -607,10 +616,12 @@ fn reconcile(
             let is_mount_point = remote.is_mount_point(entry.path());
             if entry.file_type().is_dir() && !is_mount_point {
                 directory(entry.path());
-                if let Ok(metadata) = std::fs::symlink_metadata(entry.path()) {
-                    signatures
-                        .entry(entry.path().to_path_buf())
-                        .or_insert_with(|| DirSignature::from(&metadata));
+                let known = entered.as_ref().is_some_and(|(path, _)| path == entry.path());
+                if let (false, Ok(metadata)) = (known, std::fs::symlink_metadata(entry.path())) {
+                    directories += 1;
+                    let signature = DirSignature::from(&metadata);
+                    let last = entered.replace((entry.path().to_path_buf(), signature));
+                    keep_changed(connection, fresh, &mut changed, last)?;
                 }
             }
             if is_mount_point {
@@ -630,6 +641,12 @@ fn reconcile(
                 write_batch(connection, &pending, fresh, !fresh)?;
                 pending = Pending::new(&options.tag_bits);
                 if fresh {
+                    // Nothing trusts a first build before it is complete.
+                    let tx = connection.transaction()?;
+                    for (path, signature) in changed.drain(..) {
+                        save_directory(&tx, &path, signature)?;
+                    }
+                    tx.commit()?;
                     progress(scanned);
                 }
             }
@@ -645,6 +662,7 @@ fn reconcile(
         return Ok(None);
     }
     write_batch(connection, &pending, fresh, !fresh)?;
+    keep_changed(connection, fresh, &mut changed, entered)?;
     if !fresh {
         for root in &roots {
             if stop.load(Ordering::Relaxed) {
@@ -665,9 +683,8 @@ fn reconcile(
     }
     replace_roots(connection, &old, &roots)?;
     let total: usize = connection.query_row("SELECT count(*) FROM entries", [], |r| r.get(0))?;
-    let directories = signatures.len();
     let tx = connection.transaction()?;
-    for (path, signature) in signatures {
+    for (path, signature) in changed {
         save_directory(&tx, &path, signature)?;
     }
     let now = epoch_secs(Some(SystemTime::now()));
@@ -713,25 +730,75 @@ impl From<&std::fs::Metadata> for DirSignature {
     }
 }
 
-fn saved_directories(connection: &Connection) -> rusqlite::Result<HashMap<PathBuf, DirSignature>> {
+fn read_signature(row: &rusqlite::Row<'_>) -> rusqlite::Result<DirSignature> {
+    Ok(DirSignature {
+        dev: row.get(0)?,
+        ino: row.get(1)?,
+        mtime: row.get(2)?,
+        mtime_ns: row.get(3)?,
+        inaccessible: row.get(4)?,
+    })
+}
+
+fn saved_directory(connection: &Connection, path: &Path) -> rusqlite::Result<Option<DirSignature>> {
     connection
         .prepare_cached(
-            "SELECT d.path,dev,ino,mtime,mtime_ns,i.path IS NOT NULL FROM directories d
-            LEFT JOIN inaccessible_directories i ON i.path=d.path",
+            "SELECT dev,ino,mtime,mtime_ns,i.path IS NOT NULL FROM directories d
+            LEFT JOIN inaccessible_directories i ON i.path=d.path WHERE d.path=?1",
         )?
-        .query_map([], |r| {
-            Ok((
-                bytes_path(&r.get::<_, Vec<u8>>(0)?),
-                DirSignature {
-                    dev: r.get(1)?,
-                    ino: r.get(2)?,
-                    mtime: r.get(3)?,
-                    mtime_ns: r.get(4)?,
-                    inaccessible: r.get(5)?,
-                },
-            ))
-        })?
-        .collect()
+        .query_row([path_bytes(path)], read_signature)
+        .optional()
+}
+
+/// A folder scanned with the signature it already had needs no writing.
+/// shortcut: a disk that comes back with another number changes every signature
+/// and all of them wait in memory; save them as they come if that gets common.
+fn keep_changed(
+    connection: &Connection,
+    fresh: bool,
+    changed: &mut Vec<(PathBuf, DirSignature)>,
+    scanned: Option<(PathBuf, DirSignature)>,
+) -> rusqlite::Result<()> {
+    if let Some((path, signature)) = scanned {
+        if fresh || saved_directory(connection, &path)? != Some(signature) {
+            changed.push((path, signature));
+        }
+    }
+    Ok(())
+}
+
+/// The saved folders in pages, half a million paths being too many to hold.
+/// Ordered by bytes, so a folder comes before everything inside it.
+#[derive(Default)]
+struct SavedDirectories {
+    page: std::vec::IntoIter<(PathBuf, DirSignature)>,
+    last: Vec<u8>,
+    done: bool,
+}
+
+impl SavedDirectories {
+    fn next(&mut self, connection: &Connection) -> rusqlite::Result<Option<(PathBuf, DirSignature)>> {
+        const PAGE: i64 = if cfg!(test) { 2 } else { 1024 };
+        if self.page.len() == 0 && !self.done {
+            self.page = connection
+                .prepare_cached(
+                    "SELECT dev,ino,mtime,mtime_ns,i.path IS NOT NULL,d.path FROM directories d
+                    LEFT JOIN inaccessible_directories i ON i.path=d.path
+                    WHERE d.path>?1 ORDER BY d.path LIMIT ?2",
+                )?
+                .query_map(params![self.last, PAGE], |r| {
+                    Ok((bytes_path(&r.get::<_, Vec<u8>>(5)?), read_signature(r)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .into_iter();
+            // Folders saved from here on are the caller's own.
+            self.done = self.page.len() == 0;
+            if let Some((path, _)) = self.page.as_slice().last() {
+                self.last = path_bytes(path).to_vec();
+            }
+        }
+        Ok(self.page.next())
+    }
 }
 
 fn save_directory(connection: &Connection, path: &Path, sig: DirSignature) -> rusqlite::Result<()> {
@@ -823,28 +890,34 @@ fn reconcile_quick(
     let remote = RemoteMounts::read(&roots);
     let active_db = main_db_path(connection);
     remote.forget(connection)?;
-    let saved = saved_directories(connection)?;
-    let mut paths: Vec<_> = saved
-        .keys()
-        .filter(|p| roots.iter().any(|r| p.starts_with(r)))
-        .cloned()
-        .collect();
-    paths.extend(roots.iter().cloned());
-    paths.sort();
-    paths.dedup();
-    let mut queue: VecDeque<_> = paths.into();
-    let mut visited = HashSet::new();
+    let mut directories = SavedDirectories::default();
+    // Visited after the saved ones: roots never saved, folders found on the way.
+    let mut found = VecDeque::new();
+    for root in &roots {
+        if saved_directory(connection, root)?.is_none() {
+            found.push_back(root.clone());
+        }
+    }
     let mut missing: HashSet<PathBuf> = HashSet::new();
     let mut stats = QuickStats {
         setup_time: started.elapsed(),
         ..QuickStats::default()
     };
     let walk_started = std::time::Instant::now();
-    while let Some(path) = queue.pop_front() {
+    loop {
+        let (path, saved) = match directories.next(connection)? {
+            Some((path, signature)) => (path, Some(signature)),
+            None => match found.pop_front() {
+                Some(path) => (path, None),
+                None => break,
+            },
+        };
         if stop.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        if !visited.insert(path.clone()) || path.ancestors().any(|p| missing.contains(p)) {
+        if !roots.iter().any(|root| path.starts_with(root))
+            || path.ancestors().any(|p| missing.contains(p))
+        {
             continue;
         }
         if is_excluded_with(&path, &options.exclude)
@@ -896,21 +969,21 @@ fn reconcile_quick(
         stats.directories += 1;
         if inaccessible {
             signature.inaccessible = true;
-            if saved.get(&path) != Some(&signature) {
+            if saved != Some(signature) {
                 remove_tree(connection, &path, false, &[], false)?;
                 save_directory(connection, &path, signature)?;
             }
             missing.insert(path);
             continue;
         }
-        let was_inaccessible = saved.get(&path).is_some_and(|s| s.inaccessible);
+        let was_inaccessible = saved.is_some_and(|s| s.inaccessible);
         let children = if was_inaccessible {
             // chmod need not change mtime/ino. Probe only previously denied
             // directories so newly readable children are found on the next open.
             match std::fs::read_dir(&path) {
                 Err(e) if permission_denied(&e) => {
                     signature.inaccessible = true;
-                    if saved.get(&path) != Some(&signature) {
+                    if saved != Some(signature) {
                         save_directory(connection, &path, signature)?;
                     }
                     continue;
@@ -920,7 +993,7 @@ fn reconcile_quick(
         } else {
             None
         };
-        if children.is_none() && saved.get(&path) == Some(&signature) {
+        if children.is_none() && saved == Some(signature) {
             continue;
         }
         stats.reread += 1;
@@ -928,7 +1001,7 @@ fn reconcile_quick(
             "Quack directory changed {path:?}: {}",
             if was_inaccessible {
                 "readable"
-            } else if saved.contains_key(&path) {
+            } else if saved.is_some() {
                 "signature"
             } else {
                 "new"
@@ -964,7 +1037,9 @@ fn reconcile_quick(
                 continue;
             }
             if child.file_type().is_ok_and(|t| t.is_dir()) && !remote.is_mount_point(&child_path) {
-                queue.push_back(child_path.clone());
+                if saved_directory(connection, &child_path)?.is_none() {
+                    found.push_back(child_path.clone());
+                }
             } else {
                 stats.files += 1;
             }
@@ -1172,11 +1247,7 @@ fn background_reconcile(
 fn reopen_after_scan(connection: Connection, db_path: &Path) -> rusqlite::Result<Connection> {
     drop(connection);
     let (connection, _) = open_index(db_path, false)?;
-    // SAFETY: malloc_trim(0) has no pointer preconditions and safely hints glibc to release free heap pages.
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    unsafe {
-        libc::malloc_trim(0);
-    }
+    qk_core::procutil::return_free_memory();
     Ok(connection)
 }
 
@@ -1226,24 +1297,9 @@ fn size_fallback(
     }
 }
 
-fn watch_events(
-    tx: Sender<WatcherMsg>,
-) -> impl FnMut(notify::Result<notify::Event>) + Send {
-    move |event| {
-        // WalkDir opens every accepted directory after its watch is installed.
-        // Discard these read events before they accumulate during the scan.
-        if event
-            .as_ref()
-            .is_ok_and(|e| matches!(e.kind, notify::EventKind::Access(_)) && !e.need_rescan())
-        {
-            return;
-        }
-        let _ = tx.send(WatcherMsg::Fs(event));
-    }
-}
-
+/// Runs before each watch is asked for. An error takes the place of the watch.
 #[cfg(test)]
-type WatchInstaller = Box<dyn FnMut(&Path) -> notify::Result<()> + Send>;
+type WatchInstaller = Box<dyn FnMut(&Path) -> std::io::Result<()> + Send>;
 
 struct WatchRetry {
     next_attempt: std::time::Instant,
@@ -1252,11 +1308,9 @@ struct WatchRetry {
 }
 
 struct Watches {
-    watcher: notify::RecommendedWatcher,
+    watcher: FolderWatcher,
     tx: Sender<WatcherMsg>,
     rx: mpsc::Receiver<WatcherMsg>,
-    // Byte ordering avoids repeatedly parsing every component in Path::cmp.
-    watched: BTreeSet<Vec<u8>>,
     failed: HashMap<PathBuf, WatchRetry>,
     sound: bool,
     install_time: Duration,
@@ -1265,13 +1319,18 @@ struct Watches {
 }
 
 impl Watches {
-    fn new() -> notify::Result<Self> {
+    fn new() -> std::io::Result<Self> {
         let (tx, rx) = mpsc::channel();
+        let queue = tx.clone();
         Ok(Self {
-            watcher: notify::recommended_watcher(watch_events(tx.clone()))?,
+            watcher: FolderWatcher::new(move |read| {
+                let _ = queue.send(match read {
+                    Ok(read) => WatcherMsg::Queue(read),
+                    Err(error) => WatcherMsg::Fs(Err(notify::Error::io(error))),
+                });
+            })?,
             tx,
             rx,
-            watched: BTreeSet::new(),
             failed: HashMap::new(),
             sound: true,
             install_time: Duration::ZERO,
@@ -1280,9 +1339,12 @@ impl Watches {
         })
     }
 
+    fn changes(&mut self, read: &[u8]) -> Vec<notify::Result<notify::Event>> {
+        self.watcher.events(read).into_iter().map(Ok).collect()
+    }
+
     /// Returns true only when both watch installation and read_dir deny access.
     fn add(&mut self, path: &Path, reinstall: bool) -> bool {
-        use notify::Watcher;
         if self
             .failed
             .get(path)
@@ -1290,19 +1352,16 @@ impl Watches {
         {
             return false;
         }
-        if reinstall || !self.watched.contains(path.as_os_str().as_bytes()) {
+        if reinstall || !self.watcher.is_watching(path) {
             let started = std::time::Instant::now();
             #[cfg(test)]
-            let result = if let Some(install) = &mut self.installer {
-                install(path)
-            } else {
-                self.watcher
-                    .watch(path, notify::RecursiveMode::NonRecursive)
-            };
-            #[cfg(not(test))]
             let result = self
-                .watcher
-                .watch(path, notify::RecursiveMode::NonRecursive);
+                .installer
+                .as_mut()
+                .map_or(Ok(()), |install| install(path))
+                .and_then(|()| self.watcher.watch(path));
+            #[cfg(not(test))]
+            let result = self.watcher.watch(path);
             let inaccessible = self.record_installation(path, result);
             self.install_time += started.elapsed();
             return inaccessible;
@@ -1310,34 +1369,28 @@ impl Watches {
         false
     }
 
-    fn record_installation(&mut self, path: &Path, result: notify::Result<()>) -> bool {
+    fn record_installation(&mut self, path: &Path, result: std::io::Result<()>) -> bool {
         match result {
             Ok(()) => {
-                self.watched.insert(path_bytes(path));
                 self.failed.remove(path);
             }
             Err(e) => {
-                let gone = matches!(&e.kind, notify::ErrorKind::PathNotFound)
-                    || matches!(&e.kind, notify::ErrorKind::Io(error)
-                    if error.kind() == std::io::ErrorKind::NotFound);
-                if gone
+                if e.kind() == std::io::ErrorKind::NotFound
                     && std::fs::symlink_metadata(path)
                         .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
                 {
                     self.forget(path);
                     return false;
                 }
-                let unreadable = matches!(&e.kind, notify::ErrorKind::Io(error) if permission_denied(error))
+                self.watcher.refuse(path);
+                let unreadable = permission_denied(&e)
                     && std::fs::read_dir(path).is_err_and(|error| permission_denied(&error));
                 if unreadable {
-                    self.watched.remove(path.as_os_str().as_bytes());
                     self.failed.remove(path);
                     return true;
                 }
                 self.sound = false;
-                self.watched.remove(path.as_os_str().as_bytes());
-                let capacity_limited = matches!(&e.kind, notify::ErrorKind::MaxFilesWatch)
-                    || matches!(&e.kind, notify::ErrorKind::Io(error) if error.raw_os_error() == Some(libc::ENOSPC));
+                let capacity_limited = e.raw_os_error() == Some(libc::ENOSPC);
                 let delay = if capacity_limited {
                     Duration::from_secs(60)
                 } else {
@@ -1374,7 +1427,7 @@ impl Watches {
         let attempts = due.len();
         for path in due {
             self.add(&path, true);
-            if self.watched.contains(path.as_os_str().as_bytes()) {
+            if self.watcher.is_watching(&path) {
                 installed.insert(path);
             }
         }
@@ -1389,27 +1442,8 @@ impl Watches {
     }
 
     fn forget(&mut self, path: &Path) {
-        use notify::Watcher;
         self.failed.retain(|failed, _| !failed.starts_with(path));
-        let mut released = false;
-        if self.watched.remove(path.as_os_str().as_bytes()) {
-            let _ = self.watcher.unwatch(path);
-            released = true;
-        }
-        // In byte order a sibling such as "a-b" sorts between "a" and "a/x".
-        // Use slash-delimited bounds, rather than a take_while prefix walk.
-        let (low, high) = if path == Path::new("/") {
-            (b"/".to_vec(), b"0".to_vec())
-        } else {
-            path_range(Some(path))
-        };
-        let removed: Vec<_> = self.watched.range(low..high).cloned().collect();
-        for removed in removed {
-            let _ = self.watcher.unwatch(Path::new(OsStr::from_bytes(&removed)));
-            self.watched.remove(&removed);
-            released = true;
-        }
-        if released {
+        if self.watcher.forget(path) {
             let now = std::time::Instant::now();
             for retry in self
                 .failed
@@ -1432,19 +1466,21 @@ impl Watches {
         let active_db = main_db_path(&connection);
         let roots = normalized_roots(&options.roots);
         let remote = RemoteMounts::read(&roots);
-        for path in saved_directories(&connection)?
-            .into_keys()
-            .chain(roots.iter().cloned())
-        {
+        let mut add = |path: &Path| {
             if roots.iter().any(|r| path.starts_with(r))
-                && !is_excluded_with(&path, &options.exclude)
-                && !is_db_or_sidecar(&path, active_db.as_deref())
-                && !remote.skips(&path)
-                && (options.hidden || !hidden_below(&path, &roots))
+                && !is_excluded_with(path, &options.exclude)
+                && !is_db_or_sidecar(path, active_db.as_deref())
+                && !remote.skips(path)
+                && (options.hidden || !hidden_below(path, &roots))
             {
-                watches.add(&path, false);
+                watches.add(path, false);
             }
+        };
+        let mut saved = SavedDirectories::default();
+        while let Some((path, _)) = saved.next(&connection)? {
+            add(&path);
         }
+        roots.iter().for_each(|root| add(root));
         Ok(watches)
     }
 }
@@ -1513,7 +1549,7 @@ fn apply_watch_paths(
             })
             .is_ok_and(|m| m.is_dir());
         if is_dir
-            && (!watches.watched.contains(path.as_os_str().as_bytes()) || rescan.contains(path))
+            && (!watches.watcher.is_watching(path) || rescan.contains(path))
         {
             // A retry that fails again skips the walk; the first failure
             // still indexes the folder once, so it is searchable unwatched.
@@ -1843,7 +1879,7 @@ fn run_indexer(
     }
     qk_core::to_stderr!(
         "Quack index watches: count={} install_s={:.6} failed={}",
-        watches.watched.len(),
+        watches.watcher.len(),
         watches.install_time.as_secs_f64(),
         watches.failed.len()
     );
@@ -1910,14 +1946,20 @@ fn run_indexer(
             rescan.clear();
             reset.clear();
         }
-        let mut first = None;
+        let mut first = Vec::new();
         let mut wake_stop = false;
         let mut pending_bits: Option<Arc<TagBits>> = None;
         if stopping {
             loop {
                 match watches.rx.try_recv() {
+                    Ok(WatcherMsg::Queue(read)) => {
+                        first = watches.changes(&read);
+                        if !first.is_empty() {
+                            break;
+                        }
+                    }
                     Ok(WatcherMsg::Fs(event)) => {
-                        first = Some(event);
+                        first = vec![event];
                         break;
                     }
                     Ok(WatcherMsg::TagBits(bits)) => pending_bits = Some(bits),
@@ -1935,7 +1977,8 @@ fn run_indexer(
             }
             let wait = next_deadline.saturating_duration_since(now);
             match watches.rx.recv_timeout(wait) {
-                Ok(WatcherMsg::Fs(event)) => first = Some(event),
+                Ok(WatcherMsg::Queue(read)) => first = watches.changes(&read),
+                Ok(WatcherMsg::Fs(event)) => first = vec![event],
                 Ok(WatcherMsg::TagBits(bits)) => pending_bits = Some(bits),
                 Ok(WatcherMsg::Stop) => wake_stop = true,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -1945,12 +1988,12 @@ fn run_indexer(
         if let Some(bits) = pending_bits.take() {
             sync_tag_map(&mut connection, &bits)?;
             options.tag_bits = bits;
-            if first.is_none() && !wake_stop && !stop.load(Ordering::Relaxed) {
+            if first.is_empty() && !wake_stop && !stop.load(Ordering::Relaxed) {
                 continue;
             }
         }
         let stopping = stopping || wake_stop || stop.load(Ordering::Relaxed);
-        if stopping && first.is_none() && retry.is_empty() {
+        if stopping && first.is_empty() && retry.is_empty() {
             if sound && watches.sound && watches.failed.is_empty() && !rebuild_needed {
                 finish_clean(&connection, db_path)?;
             } else {
@@ -2007,7 +2050,7 @@ fn run_indexer(
             rescan.extend(installed.iter().cloned());
             reset.extend(installed);
         }
-        if first.is_none() && retry.is_empty() && !recovering.get() {
+        if first.is_empty() && retry.is_empty() && !recovering.get() {
             continue;
         }
         let mut invalidated = HashSet::new();
@@ -2069,9 +2112,7 @@ fn run_indexer(
                 _ => {}
             }
         };
-        if let Some(first) = first {
-            absorb(first);
-        }
+        first.into_iter().for_each(&mut absorb);
         let until = std::time::Instant::now() + Duration::from_millis(300);
         while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
             if stop.load(Ordering::Relaxed) {
@@ -2082,6 +2123,9 @@ fn run_indexer(
                     return Ok(());
                 }
                 match watches.rx.try_recv() {
+                    Ok(WatcherMsg::Queue(read)) => {
+                        watches.changes(&read).into_iter().for_each(&mut absorb);
+                    }
                     Ok(WatcherMsg::Fs(event)) => absorb(event),
                     Ok(WatcherMsg::TagBits(bits)) => {
                         *pending_tags.lock().unwrap_or_else(|e| e.into_inner()) = Some(bits);
@@ -2092,6 +2136,9 @@ fn run_indexer(
                 continue;
             }
             match watches.rx.recv_timeout(left) {
+                Ok(WatcherMsg::Queue(read)) => {
+                    watches.changes(&read).into_iter().for_each(&mut absorb);
+                }
                 Ok(WatcherMsg::Fs(event)) => absorb(event),
                 Ok(WatcherMsg::TagBits(bits)) => {
                     *pending_tags.lock().unwrap_or_else(|e| e.into_inner()) = Some(bits);

@@ -1,8 +1,8 @@
 //! A single filesystem entry and the ordering rules used everywhere in the UI.
 
 use std::cmp::Ordering;
-use std::ffi::OsString;
-use std::path::PathBuf;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,14 +21,14 @@ impl EntryKind {
 
 #[derive(Clone, Debug)]
 pub struct Entry {
-    pub name: OsString,
+    pub name: Box<OsStr>,
     pub path: PathBuf,
     pub kind: EntryKind,
     /// Filled lazily: listing directories does not stat every child.
     pub size: Option<u64>,
     pub mtime: Option<SystemTime>,
     /// Set when the entry is a symlink, to whatever it points at.
-    pub link_target: Option<PathBuf>,
+    pub link_target: Option<Box<Path>>,
     /// For directories, how many visible children they hold (capped at
     /// [`CHILD_COUNT_CAP`]); filled with the stat pass.
     pub children: Option<u32>,
@@ -41,9 +41,10 @@ pub struct Entry {
     pub accessed: Option<SystemTime>,
     /// Picture size and play length, when the list shows them; filled by
     /// the app from the thumbnail cache or the image header.
-    pub media: Option<MediaInfo>,
-    /// Formatted by the listing worker, shared by equal timestamps.
-    pub date_labels: [Option<std::sync::Arc<crate::date_labels::DateLabels>>; 4],
+    pub media: Option<Box<MediaInfo>>,
+    /// Minutes the local time was ahead of UTC at each date, filled by the
+    /// listing worker.
+    pub date_offsets: [i16; 4],
 }
 
 /// What a picture or a video measures.
@@ -59,7 +60,7 @@ pub const CHILD_COUNT_CAP: u32 = 10_000;
 impl Entry {
     pub fn new(name: OsString, path: PathBuf, kind: EntryKind) -> Self {
         Self {
-            name,
+            name: name.into(),
             path,
             kind,
             size: None,
@@ -71,7 +72,7 @@ impl Entry {
             created: None,
             accessed: None,
             media: None,
-            date_labels: Default::default(),
+            date_offsets: crate::date_labels::UNPREPARED,
         }
     }
 

@@ -108,14 +108,16 @@ fn main() -> eframe::Result {
     result
 }
 
-/// GStreamer's first init scans plugins and must not interleave with a frame.
+/// What previews need ready, away from the first frames.
 pub(crate) fn warm_media() {
     std::thread::spawn(|| {
-        // A confined preview loads the fonts itself, when its drawing has text.
-        if !qk_media::sandbox::available() {
+        if qk_media::sandbox::available() {
+            // Fonts and GStreamer load in the process that opens each file.
+            qk_media::sandbox::refresh_plugins();
+        } else {
             qk_media::warm_up_fonts();
+            let _ = qk_media::warm_up();
         }
-        let _ = qk_media::warm_up();
         qk_media::sandbox::clear_leftovers();
     });
 }

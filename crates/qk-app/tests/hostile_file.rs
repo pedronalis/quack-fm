@@ -173,3 +173,24 @@ fn a_hostile_file_reaches_nothing_from_a_confined_process() {
     assert_eq!(run(&["photos"], &[&photo, &confined, &dir.0.join("gone.png"), &photo]), sizes);
     assert_eq!(calls.load(Ordering::SeqCst), before, "a confined process reached the network");
 }
+
+/// Workers read GStreamer's list of plugins and cannot write it.
+#[test]
+fn the_plugins_job_writes_the_list_that_workers_read() {
+    let dir = std::env::temp_dir().join(format!("quack-plugins-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let list = dir.join("registry.bin");
+    // One plugin is enough: looking at all of them takes seconds.
+    let folder = std::process::Command::new("pkg-config").args(["--variable=pluginsdir", "gstreamer-1.0"]).output().unwrap();
+    let plugin = "libgstcoreelements.so";
+    let folder = String::from_utf8(folder.stdout).unwrap();
+    std::os::unix::fs::symlink(Path::new(folder.trim()).join(plugin), dir.join(plugin)).unwrap();
+    let done = std::process::Command::new(env!("CARGO_BIN_EXE_quack"))
+        .args([sandbox::WORKER_ARG, sandbox::PLUGINS_JOB])
+        .env("GST_REGISTRY", &list)
+        .env("GST_PLUGIN_SYSTEM_PATH_1_0", &dir)
+        .status();
+    let written = list.is_file();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(done.unwrap().success() && written);
+}

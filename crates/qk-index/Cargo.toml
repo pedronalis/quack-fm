@@ -10,6 +10,7 @@ description = "SQLite FTS5 index and filesystem watcher for Quack"
 workspace = true
 
 [dependencies]
+hashbrown = { version = "0.15", default-features = false }
 libc = "0.2"
 qk-core = { path = "../qk-core" }
 rusqlite = { version = "0.37", features = ["bundled"] }

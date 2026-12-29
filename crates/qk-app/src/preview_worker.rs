@@ -14,6 +14,9 @@ pub fn main() -> ! {
     let mut args = std::env::args_os().skip(2);
     let job: Vec<OsString> = args.by_ref().take_while(|arg| arg != "--").collect();
     let files: Vec<PathBuf> = args.map(PathBuf::from).collect();
+    if job.first().is_some_and(|job| job == sandbox::PLUGINS_JOB) {
+        std::process::exit(if qk_media::warm_up() { 0 } else { 1 });
+    }
     // Nothing above opens a file, and nothing below can open another one.
     let answer = sandbox::enter(&files);
     let option = |n: usize| job.get(n).and_then(|option| option.to_str()).unwrap_or_default();

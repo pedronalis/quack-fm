@@ -463,9 +463,9 @@ impl QuackApp {
             return false;
         }
         let chosen: Vec<&Entry> = marked.iter().filter_map(|&i| entries.get(i)).collect();
-        let existing = entries.iter().enumerate().filter(|(i, _)| !marked.contains(i)).map(|(_, e)| e.name.clone()).collect();
+        let existing = entries.iter().enumerate().filter(|(i, _)| !marked.contains(i)).map(|(_, e)| e.name.to_os_string()).collect();
         let paths = chosen.iter().map(|e| e.path.clone()).collect();
-        let items = chosen.iter().map(|e| (e.name.clone(), e.is_dir())).collect();
+        let items = chosen.iter().map(|e| (e.name.to_os_string(), e.is_dir())).collect();
         let base = qk_core::batch_rename::base_for(tab.columns.focus_path().file_name().unwrap_or_default());
         self.w.batch_rename = Some(qk_ui::batch_rename::BatchRename::new(paths, items, existing, base));
         true

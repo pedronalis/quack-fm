@@ -28,6 +28,8 @@ use crate::thumb::ScratchDir;
 
 /// First argument of a worker process; `main` hands it over before anything else.
 pub const WORKER_ARG: &str = "--preview-worker";
+/// The one job that opens no file, and so runs unconfined: see [`refresh_plugins`].
+pub const PLUGINS_JOB: &str = "plugins";
 /// What a worker says first, once confined. Without it, nothing was opened.
 const CONFINED: u8 = 1;
 
@@ -45,6 +47,15 @@ pub fn available() -> bool {
     static KERNEL: OnceLock<bool> = OnceLock::new();
     EXE.get().is_some()
         && *KERNEL.get_or_init(|| cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) && landlock_version().is_ok())
+}
+
+/// Brings GStreamer's list of plugins on disk up to date. Workers read it but
+/// cannot write it, and without it each one would look at every plugin. Done in
+/// a process that ends, so the app only loads GStreamer when something plays.
+pub fn refresh_plugins() {
+    let Some(exe) = EXE.get() else { return };
+    let quiet = Stdio::null;
+    let _ = Command::new(exe).args([WORKER_ARG, PLUGINS_JOB]).stdin(quiet()).stdout(quiet()).stderr(quiet()).status();
 }
 
 /// Clears what was left by an app killed halfway. No worker lasts an hour.
@@ -99,7 +110,7 @@ fn run_with(
         .envs(std::env::vars_os().filter(|(name, _)| passes(name)))
         .env("TMPDIR", scratch.path())
         .env("XDG_RUNTIME_DIR", scratch.path())
-        // The registry the app wrote when it started; checking every plugin costs more than the job.
+        // `refresh_plugins` saw to the list; checking every plugin costs more than the job.
         .env("GST_REGISTRY_UPDATE", "no")
         .current_dir("/")
         .stdin(Stdio::null())

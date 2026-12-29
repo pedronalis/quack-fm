@@ -16,9 +16,7 @@
         std::fs::remove_dir(&build).unwrap();
         watches.record_installation(
             &build,
-            Err(notify::Error::io(std::io::Error::from_raw_os_error(
-                libc::ENOENT,
-            ))),
+            Err(std::io::Error::from_raw_os_error(libc::ENOENT)),
         );
         watches.forget(&build);
         assert!(watches.failed.is_empty());
@@ -49,9 +47,7 @@
         let mut watches = Watches::new().unwrap();
         watches.installer = Some(Box::new(move |_| {
             counter.fetch_add(1, Ordering::Relaxed);
-            Err(notify::Error::io(std::io::Error::from_raw_os_error(
-                libc::EIO,
-            )))
+            Err(std::io::Error::from_raw_os_error(libc::EIO))
         }));
         let mut connection = open_writer(&fixture.0.join("index.sqlite")).unwrap();
         let visited = Cell::new(0);
@@ -117,9 +113,7 @@
             std::fs::create_dir_all(path).unwrap();
             watches.record_installation(
                 path,
-                Err(notify::Error::io(std::io::Error::from_raw_os_error(
-                    libc::EIO,
-                ))),
+                Err(std::io::Error::from_raw_os_error(libc::EIO)),
             );
         }
         watches.forget(&root);
@@ -139,9 +133,7 @@
         for seconds in [1, 2, 4, 8, 16, 32, 60, 60] {
             watches.record_installation(
                 &root,
-                Err(notify::Error::io(std::io::Error::from_raw_os_error(
-                    libc::EIO,
-                ))),
+                Err(std::io::Error::from_raw_os_error(libc::EIO)),
             );
             assert_eq!(watches.failed[&root].delay, Duration::from_secs(seconds));
         }
@@ -200,19 +192,11 @@
             counter.fetch_add(1, Ordering::Relaxed);
             Ok(())
         }));
-        for (name, error) in [
-            (
-                "enospc",
-                notify::Error::io(std::io::Error::from_raw_os_error(libc::ENOSPC)),
-            ),
-            (
-                "max-watches",
-                notify::Error::new(notify::ErrorKind::MaxFilesWatch),
-            ),
-        ] {
+        for name in ["first", "second"] {
             let path = fixture.0.join(name);
             std::fs::create_dir(&path).unwrap();
-            watches.record_installation(&path, Err(error));
+            let full = std::io::Error::from_raw_os_error(libc::ENOSPC);
+            watches.record_installation(&path, Err(full));
             let next = watches.failed[&path].next_attempt;
             assert!(next.duration_since(std::time::Instant::now()) > Duration::from_secs(59));
             watches.add(&path, true);
@@ -407,7 +391,7 @@
         assert_eq!(IndexReader::open(&db).unwrap().search("rel", 10).len(), 1);
         let watches = Watches::overlap(&db, &options).unwrap();
         assert!(watches.sound && watches.failed.is_empty());
-        assert!(watches.watched.contains(denied.as_os_str().as_bytes()));
+        assert!(watches.watcher.is_watching(&denied));
     }
 
     #[test]
@@ -482,9 +466,7 @@
         let mut watches = Watches::new().unwrap();
         watches.record_installation(
             &denied,
-            Err(notify::Error::io(std::io::Error::from_raw_os_error(
-                libc::ENOSPC,
-            ))),
+            Err(std::io::Error::from_raw_os_error(libc::ENOSPC)),
         );
         assert!(!watches.sound && watches.failed.contains_key(&denied));
         let (handle, events) = injected_watcher(
@@ -509,7 +491,7 @@
             let mut watches = Watches::new().unwrap();
             assert!(!watches.record_installation(
                 &fixture.0,
-                Err(notify::Error::io(std::io::Error::from_raw_os_error(error)))
+                Err(std::io::Error::from_raw_os_error(error))
             ));
             assert!(!watches.sound && watches.failed.contains_key(&fixture.0));
         }
@@ -562,12 +544,14 @@
             watches.add(path, false);
         }
         watches.forget(&root);
-        assert_eq!(watches.watched, BTreeSet::from([path_bytes(&sibling)]));
+        assert!(watches.watcher.is_watching(&sibling));
+        assert_eq!(watches.watcher.len(), 1);
         watches.add(&child, false);
         watches.forget(&root);
-        assert_eq!(watches.watched, BTreeSet::from([path_bytes(&sibling)]));
+        assert!(watches.watcher.is_watching(&sibling));
+        assert_eq!(watches.watcher.len(), 1);
         watches.forget(Path::new("/"));
-        assert!(watches.watched.is_empty());
+        assert_eq!(watches.watcher.len(), 0);
         assert!(watches.sound);
     }
 
@@ -695,9 +679,7 @@
         std::fs::create_dir(&missing).unwrap();
         watches.record_installation(
             &missing,
-            Err(notify::Error::io(std::io::Error::from_raw_os_error(
-                libc::EIO,
-            ))),
+            Err(std::io::Error::from_raw_os_error(libc::EIO)),
         );
         let (_tx, notifications) = mpsc::channel();
         // Ignore real OS events: only the failed-installation retry can find it.
@@ -1063,7 +1045,7 @@
         let mut watches = Watches::new().unwrap();
         watches.record_installation(
             &root,
-            Err(notify::Error::io(std::io::Error::from_raw_os_error(libc::EIO))),
+            Err(std::io::Error::from_raw_os_error(libc::EIO)),
         );
         let (handle, events) = injected_watcher(
             &db,
@@ -1103,9 +1085,7 @@
         let mut watches = Watches::new().unwrap();
         watches.record_installation(
             &root,
-            Err(notify::Error::io(std::io::Error::from_raw_os_error(
-                libc::EIO,
-            ))),
+            Err(std::io::Error::from_raw_os_error(libc::EIO)),
         );
         let (handle, events) = injected_watcher(
             &db,
@@ -1476,6 +1456,66 @@
             .search_in("rel", 10, Some(&root.join("old-folder")))
             .is_empty());
         assert_fts(&connection);
+    }
+
+    /// Both passes read the saved folders in pages and write only what
+    /// differs. They have to end where a build from nothing ends.
+    #[test]
+    fn both_passes_end_where_a_first_build_does() {
+        type Contents = (Vec<(Vec<u8>, i64, i64)>, Vec<(PathBuf, DirSignature)>);
+        fn contents(connection: &Connection) -> Contents {
+            let entries = connection
+                .prepare("SELECT path,kind,mtime FROM entries ORDER BY path")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let mut folders: Vec<_> = saved_directories(connection).unwrap().into_iter().collect();
+            folders.sort_by(|a, b| a.0.cmp(&b.0));
+            (entries, folders)
+        }
+        for quick in [true, false] {
+            let fixture = Fixture::new("pass-or-build");
+            let (one, two) = (fixture.0.join("one"), fixture.0.join("two"));
+            for folder in ["a/deep/er", "b/in", "c/gone/too", "d/in", "e", "z/kept/in"] {
+                std::fs::create_dir_all(one.join(folder)).unwrap();
+                std::fs::write(one.join(folder).join("file"), b"x").unwrap();
+            }
+            std::fs::create_dir_all(two.join("never/saved")).unwrap();
+            let options = |roots: &[&PathBuf]| IndexerOptions {
+                tag_bits: test_bits(),
+                roots: roots.iter().map(|root| root.to_path_buf()).collect(),
+                hidden: true,
+                exclude: Vec::new(),
+            };
+            let mut connection = open_writer(&fixture.0.join("index.sqlite")).unwrap();
+            scan(&mut connection, &options(&[&one]), true);
+
+            std::fs::rename(one.join("b"), one.join("0-now-first")).unwrap();
+            std::fs::remove_dir_all(one.join("c/gone")).unwrap();
+            std::fs::remove_dir_all(one.join("d")).unwrap();
+            std::fs::write(one.join("d"), b"now a file").unwrap();
+            std::fs::remove_file(one.join("a/deep/er/file")).unwrap();
+            std::fs::create_dir_all(one.join("a/deep/er/file/now/folders")).unwrap();
+            std::fs::create_dir_all(one.join("e/new/nest/ed")).unwrap();
+            let _denied = DeniedDirectory::new(one.join("z/kept"));
+
+            let after = options(&[&one, &two]);
+            if quick {
+                reconcile_quick(&mut connection, &after, &AtomicBool::new(false), |path| {
+                    std::fs::read_dir(path).is_err_and(|e| permission_denied(&e))
+                })
+                .unwrap()
+                .unwrap();
+            } else {
+                scan(&mut connection, &after, false);
+            }
+            let mut built = open_writer(&fixture.0.join("built.sqlite")).unwrap();
+            scan(&mut built, &after, true);
+            assert_eq!(contents(&connection), contents(&built), "quick: {quick}");
+            assert_fts(&connection);
+        }
     }
 
     #[test]
@@ -1872,6 +1912,11 @@
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn saved_directories(connection: &Connection) -> rusqlite::Result<HashMap<PathBuf, DirSignature>> {
+        let mut pages = SavedDirectories::default();
+        std::iter::from_fn(|| pages.next(connection).transpose()).collect()
     }
 
     fn scan(connection: &mut Connection, options: &IndexerOptions, fresh: bool) -> usize {
@@ -2316,29 +2361,6 @@ srv:/z /data/proj/share nfs4 rw 0 0
         }
         assert_eq!(reader.tagged(40, 10).len(), 1);
         handle.stop();
-    }
-
-    #[test]
-    fn scan_read_events_do_not_accumulate_in_the_watcher_queue() {
-        let (tx, rx) = mpsc::channel();
-        let mut forward = watch_events(tx);
-        for _ in 0..10_000 {
-            forward(Ok(notify::Event::new(notify::EventKind::Access(
-                notify::event::AccessKind::Open(notify::event::AccessMode::Read),
-            ))));
-        }
-        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
-        forward(Ok(notify::Event::new(notify::EventKind::Create(
-            notify::event::CreateKind::File,
-        ))
-        .add_path(PathBuf::from("/root/rel.txt"))));
-        assert_eq!(
-            match rx.try_recv().unwrap() {
-                WatcherMsg::Fs(res) => res.unwrap().paths,
-                _ => panic!("expected Fs event"),
-            },
-            [PathBuf::from("/root/rel.txt")]
-        );
     }
 
     #[test]

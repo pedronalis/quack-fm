@@ -70,7 +70,10 @@ pub fn read_directory_with(dir: &Path, options: ReadOptions) -> Listing {
                     continue;
                 }
 
-                let path = item.path();
+                // `DirEntry::path` grows its buffer to twice the folder's length.
+                let mut path = PathBuf::with_capacity(dir.as_os_str().len() + 1 + name.len());
+                path.push(dir);
+                path.push(&name);
                 let file_type = match item.file_type() {
                     Ok(ft) => ft,
                     Err(_) => continue,
@@ -80,7 +83,7 @@ pub fn read_directory_with(dir: &Path, options: ReadOptions) -> Listing {
                 let kind = if file_type.is_symlink() {
                     // Only symlinks pay the follow-up stat; it is what makes a
                     // link to a directory navigable.
-                    link_target = std::fs::read_link(&path).ok();
+                    link_target = std::fs::read_link(&path).ok().map(PathBuf::into_boxed_path);
                     match std::fs::metadata(&path) {
                         Ok(md) if md.is_dir() => EntryKind::Dir,
                         Ok(md) if md.is_file() => EntryKind::File,
@@ -127,6 +130,8 @@ pub fn read_directory_with(dir: &Path, options: ReadOptions) -> Listing {
         }
     }
 
+    // Growing by doubling can leave half of a big folder's list empty.
+    entries.shrink_to_fit();
     sort_entries(&mut entries, options.sort, options.order, options.folders_first);
 
     Listing { dir: dir.to_path_buf(), entries, error, denied }

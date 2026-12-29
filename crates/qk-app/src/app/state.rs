@@ -567,7 +567,7 @@ impl Tab {
         let column = &mut self.columns.stack[index];
         let Some(entries) = column.entries() else { return };
         let (_, names) = self.reveal.take().unwrap();
-        let items = entries.iter().enumerate().filter_map(|(i, entry)| names.contains(&entry.name).then_some(i)).collect();
+        let items = entries.iter().enumerate().filter_map(|(i, entry)| names.iter().any(|name| *name == *entry.name).then_some(i)).collect();
         column.selected = self.selection.set(&column.dir, items, column.selected);
         if let Some(entries) = column.entries() {
             self.selection.remember(entries, column.selected);

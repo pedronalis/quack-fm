@@ -48,6 +48,16 @@ pub fn end(child: &mut Child) {
     }
 }
 
+/// Hands the heap pages nothing uses back to the system. glibc keeps them for
+/// the next allocation, and after a big folder that one may never come.
+pub fn return_free_memory() {
+    // SAFETY: malloc_trim(0) has no pointer preconditions and safely hints glibc to release free heap pages.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 /// Switches a file descriptor owned by this process to non-blocking mode.
 pub fn set_nonblocking(fd: i32) -> io::Result<()> {
     // SAFETY: fcntl on an open descriptor owned by the caller.

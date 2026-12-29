@@ -420,6 +420,8 @@ impl Service {
                 type StatusSnapshot = (Option<SpaceInfo>, Vec<qk_ui::DiskView>, usize, u64, qk_core::date_labels::DateClock);
                 let mut last_snapshot: Option<StatusSnapshot> = None;
                 let mut force_send = true;
+                // Frames counted at the last look, and when memory was last given back.
+                let (mut drawn, mut returned) = (0, (0, std::time::Instant::now()));
                 loop {
                     let space = free_space(&targets.focus);
                     let seen = disks_stamp();
@@ -463,6 +465,16 @@ impl Service {
                                 break;
                             }
                             Err(mpsc::RecvTimeoutError::Timeout) => {
+                                // What a big folder or a preview left behind goes
+                                // back, but not while something moves on screen: an
+                                // allocation there would wait for it. Ten frames a
+                                // second is a video, a scroll or an animation.
+                                let frames = ctx.cumulative_pass_nr();
+                                let calm = frames - std::mem::replace(&mut drawn, frames) < 10 * DISKS_EVERY.as_secs();
+                                if calm && returned.0 != frames && returned.1.elapsed() >= STATUS_EVERY {
+                                    returned = (frames, std::time::Instant::now());
+                                    qk_core::procutil::return_free_memory();
+                                }
                                 if since.elapsed() >= STATUS_EVERY || disks_stamp() != seen {
                                     break;
                                 }
@@ -1073,7 +1085,7 @@ pub(super) fn add_media_facts(listing: &mut Listing) {
     let mut facts = qk_media::listing_facts::read_all(&root, &files).into_iter();
     for entry in listing.entries.iter_mut().filter(|entry| known(entry).is_some()) {
         let facts = facts.next().flatten();
-        entry.media = facts.map(|facts| qk_core::MediaInfo { size: facts.size, length_ms: facts.length_ms });
+        entry.media = facts.map(|facts| Box::new(qk_core::MediaInfo { size: facts.size, length_ms: facts.length_ms }));
     }
 }
 

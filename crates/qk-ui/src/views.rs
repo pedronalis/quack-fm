@@ -10,7 +10,6 @@ use qk_core::{
 };
 
 use std::collections::{BTreeSet, HashMap};
-use std::borrow::Cow;
 use qk_core::date_labels::{DateClock, DisplayDay};
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -223,10 +222,10 @@ fn length_text(ms: u64) -> String {
     }
 }
 
-fn cell_text<'a>(entry: &'a Entry, column: ListColumn, look: &ListLook, thumbs: &ThumbCache, day: DisplayDay) -> Cow<'a, str> {
+fn cell_text(entry: &Entry, column: ListColumn, look: &ListLook, thumbs: &ThumbCache, day: DisplayDay) -> String {
     match column {
         ListColumn::Added | ListColumn::Modified | ListColumn::Created | ListColumn::Accessed => {
-            return Cow::Borrowed(entry.date_text(column, look.dates, day));
+            entry.date_text(column, look.dates, day)
         }
         ListColumn::Size => match (entry.kind, look.folder_bytes) {
             (EntryKind::Dir, Some(sizes)) => match sizes.get(&entry.path) {
@@ -243,14 +242,15 @@ fn cell_text<'a>(entry: &'a Entry, column: ListColumn, look: &ListLook, thumbs: 
         // A thumbnail made after the listing brings the length with it.
         ListColumn::Duration => entry
             .media
+            .as_ref()
             .and_then(|m| m.length_ms)
             .or_else(|| thumbs.length_ms(&entry.path, entry.mtime))
             .map(length_text)
             .unwrap_or_default(),
         ListColumn::Dimensions => {
-            entry.media.and_then(|m| m.size).map(|(w, h)| format!("{w} × {h}")).unwrap_or_default()
+            entry.media.as_ref().and_then(|m| m.size).map(|(w, h)| format!("{w} × {h}")).unwrap_or_default()
         }
-    }.into()
+    }
 }
 
 /// The end of the selection the keyboard moved: Shift+Down grows its last
@@ -704,7 +704,7 @@ fn icon_cell(
     let name_elided = name.elided;
     // Recents dates its items by the visit.
     let date = if cx.recent { ListColumn::Accessed } else { ListColumn::Modified };
-    let meta = [size_text(entry), entry.date_text(date, DateStyle::Relative, day).to_string()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>();
+    let meta = [size_text(entry), entry.date_text(date, DateStyle::Relative, day)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>();
     let meta = deco::line(ui, &meta.join(" · "), palette.text_font(11.5), palette.text_tertiary, text_w);
 
     let s = palette.m.item;
