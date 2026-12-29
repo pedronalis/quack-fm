@@ -347,12 +347,15 @@ impl QuackApp {
             message: self.w.message.as_ref().map(|(text, _)| text.clone()),
             op: self.status_op(),
             suffix: None,
+            release: self.newer_release.clone().filter(|_| self.config.release_notice),
         };
         egui::Panel::bottom("quack-status")
             .exact_size(palette.m.status_h)
             .frame(egui::Frame::NONE.fill(palette.chrome))
             .show(ui, |ui| {
-                status_bar::show(ui, palette, &status);
+                if status_bar::show(ui, palette, &status) {
+                    self.service.open_page(qk_core::release::PAGE);
+                }
             });
 
         let section = self.w.tabs[self.w.active].settings.unwrap_or_default();
@@ -497,6 +500,7 @@ impl QuackApp {
                     config.index_exclude.retain(|item| *item != rule);
                     self.apply_config(config, ctx);
                 }
+                SettingsAction::ProjectPage => self.service.open_page(qk_core::release::PROJECT),
                 SettingsAction::Rebuild => self.restart_index(ctx, true),
                 SettingsAction::NewTag => {
                     let at = ctx.input(|i| i.pointer.latest_pos()).unwrap_or_default();
@@ -582,6 +586,7 @@ impl QuackApp {
                 .collect()
         });
         if let Some(text) = copies.into_iter().last() {
+            self.cut = None;
             self.service.clipboard_write_text(text);
         }
     }
@@ -723,7 +728,7 @@ impl QuackApp {
                 }
             }
         }
-        self.dispatch_requests();
+        self.dispatch_requests(&ctx);
 
         // A new scale (Settings, another monitor) rebuilds the style:
         // its hairlines are one physical pixel.
@@ -740,6 +745,7 @@ impl QuackApp {
         self.w.chrome.can_forward = self.w.tabs[self.w.active].history.can_forward();
         self.w.chrome.maximized = maximized;
         (_, self.w.chrome.sort, self.w.chrome.order) = self.view_for(&self.focus_dir());
+        self.w.chrome.group = self.shown_group();
 
         if let Some((_, at)) = &self.w.message {
             if at.elapsed() >= Duration::from_secs(5) {
@@ -782,6 +788,12 @@ impl QuackApp {
             }
             _ => (true, self.clipboard_count),
         };
+        if let (Some(cut), Some(link)) = (&mut self.cut, &self.wayland) {
+            if !cut.holds(link.clipboard_is_cut(), link.clipboard_gen()) {
+                self.cut = None;
+            }
+        }
+        qk_ui::dnd::set_cut(&ctx, self.cut.as_ref().map(|cut| cut.paths.clone()));
         let can_undo = self.undo_count > 0;
         self.w.chrome.has_selection = self.selection().is_some();
         self.w.chrome.can_paste = can_paste;
@@ -832,6 +844,7 @@ impl QuackApp {
             self.w.app_picker = None;
             self.settings_page(ui, &ctx, &palette, screen_w);
             self.window_modals(&ctx, &palette);
+            self.phone_dialog(&ctx, &palette);
             self.archive_dialogs(&ctx, &palette);
             self.conflict_dialog(&ctx, &palette);
             self.disk_dialogs(&ctx, &palette);
@@ -840,7 +853,7 @@ impl QuackApp {
             self.w.fav_editor = None;
             self.w.sidebar.editing = None;
             self.apply_tabs(&ctx, tab_actions);
-            self.dispatch_requests();
+            self.dispatch_requests(&ctx);
             return;
         }
 
@@ -910,13 +923,16 @@ impl QuackApp {
             message: self.w.message.as_ref().map(|(text, _)| text.clone()),
             op: self.status_op(),
             suffix: in_trash.then(|| trf!("{} in total", "{} no total", qk_core::format_size(self.w.trash_place.total()))),
+            release: self.newer_release.clone().filter(|_| self.config.release_notice),
         };
         if self.picker.is_none() {
             egui::Panel::bottom("quack-status")
                 .exact_size(palette.m.status_h)
                 .frame(egui::Frame::NONE.fill(palette.chrome))
                 .show(ui, |ui| {
-                    status_bar::show(ui, &palette, &status);
+                    if status_bar::show(ui, &palette, &status) {
+                        self.service.open_page(qk_core::release::PAGE);
+                    }
                 });
         }
 
@@ -958,6 +974,7 @@ impl QuackApp {
         let options = ColumnsOptions {
             sort,
             order,
+            group: self.shown_group(),
             view: self.w.chrome.view,
             show_hidden: self.columns().show_hidden,
             can_paste,
@@ -1075,7 +1092,7 @@ impl QuackApp {
                         pinned: self.config.pane_pinned,
                         art_h: self.config.pane_art_h.map_or(0.0, f32::from),
                     };
-                    pane_action = preview::show(ui, &palette, entry, &mut self.previews, self.w.pane_tab, look);
+                    pane_action = preview::show(ui, &palette, entry, &mut self.previews, &mut self.thumbs, self.w.pane_tab, look);
                 });
         } else if (preview_column || band_held == Some(true)) && !welcome && unmounted.is_none() {
             // Nothing selected: the preview column stays, empty, so the others keep their width.
@@ -1860,6 +1877,7 @@ impl QuackApp {
             }
         }
 
+        self.phone_dialog(&ctx, &palette);
         self.archive_dialogs(&ctx, &palette);
         self.conflict_dialog(&ctx, &palette);
         self.disk_dialogs(&ctx, &palette);
@@ -1871,7 +1889,7 @@ impl QuackApp {
         self.server_prompt(&ctx, &palette);
 
         // A click may have created new columns; they load on the next frame.
-        self.dispatch_requests();
+        self.dispatch_requests(&ctx);
 
     }
 
@@ -1974,7 +1992,7 @@ impl QuackApp {
     /// listed in it) and nothing re-sorts it.
     pub(super) fn recent_content(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, palette: &Palette, options: ColumnsOptions) {
         let items = self.items_palette(palette);
-        let cx = ColumnsOptions { sort: SortKey::Accessed, order: SortOrder::Descending, recent: true, ..options };
+        let cx = ColumnsOptions { sort: SortKey::Accessed, order: SortOrder::Descending, recent: true, group: None, ..options };
         // The visit always shows: in Modified's place, else at the end.
         let mut columns = self.config.list_columns.clone();
         if !columns.contains(&ListColumn::Accessed) {

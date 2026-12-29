@@ -257,6 +257,21 @@ pub fn label_right(ui: &Ui, rect: Rect, text: &str, font: FontId, color: Color32
     drawn
 }
 
+/// A line that opens a page on the web, right-aligned in `area` with its mark after it.
+/// Returns where it is and whether it was clicked.
+pub fn web_link(ui: &Ui, palette: &Palette, area: Rect, text: &str, font: FontId, color: Color32) -> (Rect, bool) {
+    let mark = Rect::from_center_size(pos2(area.right() - 6.0, area.center().y), egui::Vec2::splat(12.0));
+    let words = Rect::from_min_max(area.min, pos2(mark.center().x - 11.0, area.bottom()));
+    let drawn = label_right(ui, words, text, font, color).union(mark);
+    let response = ui.interact(drawn.expand2(vec2(4.0, 3.0)), egui::Id::unique(("quack-web-link", text)), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, text));
+    crate::icons::paint(ui.painter(), mark, Icon::Open, if response.hovered() { palette.text } else { color });
+    if response.has_focus() {
+        focus_ring(ui.painter(), response.rect, CornerRadius::same(4), palette);
+    }
+    (drawn, response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked())
+}
+
 /// Draws a line of text centred in `rect`.
 pub fn label_center(ui: &Ui, rect: Rect, text: &str, font: FontId, color: Color32) -> Rect {
     let galley = line(ui, text, font, color, rect.width());
@@ -434,6 +449,11 @@ pub fn segmented(ui: &Ui, palette: &Palette, origin: Pos2, id_salt: &str, labels
         x += width;
     }
     clicked
+}
+
+/// How wide [`keycap`] draws this key.
+pub fn keycap_width(ui: &Ui, palette: &Palette, text: &str) -> f32 {
+    line(ui, text, palette.text_font(10.5), palette.text, 120.0).size().x + 10.0
 }
 
 /// A keyboard shortcut drawn as a discreet keycap, right-aligned at `right`.

@@ -24,7 +24,7 @@ curl -fsSL https://raw.githubusercontent.com/pedronalis/quack-fm/main/install.sh
 
 <p align="center"><img alt="Quack in column view: the sidebar, three columns of folders and a painting previewed on the right" src="site/assets/columns.webp" width="900"></p>
 
-It's one binary of about 28 MB, written in Rust with egui. GPL-3.0-or-later, no ads, no telemetry, and the app never goes online by itself.
+It's one binary of about 28 MB, written in Rust with egui. GPL-3.0-or-later, no ads, no telemetry. The app only goes online by itself if you turn on the notice for new versions.
 
 > [!WARNING]
 > Quack is beta, and it moves, renames and deletes real files. Keep a backup. Ctrl+Z undoes a move, a copy, a rename or a trip to the trash. It can't bring back a file you replaced or deleted for good.
@@ -67,6 +67,8 @@ H.264 video needs one more package on most distributions:
 `Ctrl+1` to `Ctrl+4` switch between columns, list, icons and gallery. The panel on the right shows the preview and the details of what's selected, and `Alt+P` hides it. `Ctrl+T` opens a tab and `F3` puts two folders side by side, with a command that compares them.
 
 <p align="center"><img alt="Gallery view: a large painting on top and a strip of thumbnails below" src="site/assets/gallery.webp" width="900"></p>
+
+Lists and icons can be grouped by kind or date, and each folder remembers its choice. In the icon view, a folder with pictures shows two of them on its cover.
 
 There's a dark theme and a light one. Settings also has text size, density, interface scale up to 200% and high contrast.
 
@@ -120,10 +122,10 @@ Right-click one or more files:
 | Pictures | Convert to JPEG, PNG, WebP, AVIF or PDF, compress, optimize without loss, upscale, remove the background, remove the metadata, copy the text in the picture |
 | Video and audio | Convert to MP4, GIF, MP3, FLAC or OGG, compress, normalize the volume, make a 720p proxy for editing |
 | PDF | Merge, extract pages, compress, turn the pages into PNG or CBZ, copy the text of a scan |
-| Any file | Compress and extract, with a password if you want. With several selected, `F2` renames them in bulk |
+| Any file | Send to a phone: point its camera at the code on the screen and it downloads the file over the same network. Compress and extract, with a password if you want. With several selected, `F2` renames them in bulk |
 | Folders | Find duplicates |
 
-You can add your own in Settings, under Actions. This one saves the audio of a video next to it:
+You can add your own in Settings, under Actions, and give each one a shortcut. This one saves the audio of a video next to it:
 
 ```
 ffmpeg -i %f -vn %n.mp3
@@ -221,7 +223,11 @@ Quack calls these programs when they're installed. When one is missing, only wha
 - The interface is in English and Portuguese only.
 - I haven't tested it with a screen reader.
 - There's no admin mode, so files that need root stay read-only.
-- Quack doesn't tell you when there's a new version.
+- Sending to a phone goes over your local network without encryption. Don't use it on a network you share with strangers.
+
+## New versions
+
+Quack doesn't update itself. In Settings, under About, you can turn on a notice: once a day it asks GitHub for the number of the latest version, and shows it at the bottom of the window. It's off by default.
 
 ## Where things are
 

@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 
 use qk_core::actions::Action;
+use qk_core::group::GroupBy;
+use super::navigation::groups;
 use qk_core::{
     OpFailure,
     OpRequest, ReadOptions, UndoAction, home,
@@ -646,6 +648,7 @@ impl QuackApp {
                             app.notify(tr!("The clipboard has no files", "A área de transferência não tem arquivos"));
                         } else {
                             app.clipboard_cut = cut;
+                            app.cut = None;
                             let request = if cut {
                                 OpRequest::Move { sources: paths, dest_dir }
                             } else {
@@ -692,6 +695,17 @@ impl QuackApp {
                     }
                 }
                 ServiceEvent::Preview { path, page, generation, preview } => self.previews.fill(path, page, generation, preview.map(|p| *p)),
+                ServiceEvent::PhoneReady { id, offer } => {
+                    if let Some(phone) = self.phone(id) {
+                        phone.offer = Some(offer);
+                    }
+                }
+                ServiceEvent::PhoneSent(id) => {
+                    if let Some(phone) = self.phone(id) {
+                        phone.sent = true;
+                    }
+                }
+                ServiceEvent::Release(newer) => self.newer_release = newer,
                 ServiceEvent::SystemTheme(dark) => self.portal_dark = dark,
                 ServiceEvent::UndoCount(count) => self.undo_count = count,
                 ServiceEvent::ClipboardText { viewport, text, system } => {
@@ -732,7 +746,7 @@ impl QuackApp {
         }
     }
 
-    pub(super) fn dispatch_requests(&mut self) {
+    pub(super) fn dispatch_requests(&mut self, ctx: &egui::Context) {
         // The first window keeps and watches for all: from each window's own
         // frame, the order would change and the watch be sent again each time.
         let first = self.w.viewport == egui::ViewportId::ROOT;
@@ -747,9 +761,25 @@ impl QuackApp {
         // others ask when they come to the front. Settings lists nothing.
         let tab = &mut self.w.tabs[self.w.active];
         if tab.settings.is_none() {
-            for column in tab.all_columns_mut().flat_map(|c| c.stack.iter_mut()) {
-                if column.take_request() {
-                    pending.push((column.dir.clone(), column.gen));
+            let day = views::display_day(ctx);
+            let other = tab.split.as_ref().and_then(|s| s.other.pane_view).unwrap_or(ViewMode::List);
+            for (columns, view) in tab.all_columns_mut().zip([self.w.chrome.view, other]) {
+                let config = &self.config;
+                let grouping = |dir: &Path| {
+                    let by = if groups(view) { config.folder_group(dir) } else { GroupBy::None };
+                    (by, (by == GroupBy::Date).then_some(day))
+                };
+                // Another view, another choice or another day gathers what is on screen anew.
+                if let Some(shown) = columns.stack.last_mut().filter(|c| c.entries().is_some()) {
+                    if shown.asked != grouping(&shown.dir) {
+                        shown.refresh();
+                    }
+                }
+                for column in &mut columns.stack {
+                    if column.take_request() {
+                        column.asked = grouping(&column.dir);
+                        pending.push((column.dir.clone(), column.gen, column.asked.0));
+                    }
                 }
             }
         }
@@ -766,10 +796,10 @@ impl QuackApp {
                 stack[stack.len().saturating_sub(shown)..].iter().map(|c| c.dir.as_path())
             }).chain(self.recent_file.parent().filter(|_| recent)));
         }
-        for (dir, gen) in pending {
+        for (dir, gen, group) in pending {
             // Each column sorts as its own folder asks.
             let (_, sort, order) = self.view_for(&dir);
-            self.service.list(dir, gen, ReadOptions { sort, order, ..options });
+            self.service.list(dir, gen, ReadOptions { sort, order, group, ..options });
         }
 
         // Previews for the pane and for Quick Look, decoded by the worker.

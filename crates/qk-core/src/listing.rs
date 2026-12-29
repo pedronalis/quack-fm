@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::entry::{CHILD_COUNT_CAP, Entry, EntryKind};
+use crate::group::GroupBy;
 use crate::sort::{sort_entries, SortKey, SortOrder};
 
 #[derive(Clone, Debug)]
@@ -37,6 +38,8 @@ pub struct ReadOptions {
     pub folders_first: bool,
     /// The list shows picture sizes or lengths: the app reads them after listing.
     pub media: bool,
+    /// The app gathers them after preparing the dates.
+    pub group: GroupBy,
 }
 
 impl Default for ReadOptions {
@@ -48,6 +51,7 @@ impl Default for ReadOptions {
             order: SortOrder::Ascending,
             folders_first: true,
             media: false,
+            group: GroupBy::None,
         }
     }
 }

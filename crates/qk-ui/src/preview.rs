@@ -91,6 +91,7 @@ pub fn show(
     palette: &Palette,
     entry: &Entry,
     cache: &mut PreviewCache,
+    thumbs: &mut ThumbCache,
     tab: PaneTab,
     look: PaneLook<'_>,
 ) -> Option<PaneAction> {
@@ -122,7 +123,7 @@ pub fn show(
     let body = Rect::from_min_max(pos2(inner.left(), inner.top() + m.pane_tabs_h), inner.max);
     let mut look = look;
     let picked = match tab {
-        PaneTab::Preview => preview_tab(ui, palette, entry, cache, body, look),
+        PaneTab::Preview => preview_tab(ui, palette, entry, cache, thumbs, body, look),
         PaneTab::Info => info_tab(ui, palette, entry, cache, body, &mut look),
     };
     action.or(picked)
@@ -309,8 +310,11 @@ pub fn show_multi(
     for (k, entry) in entries.iter().take(shown).enumerate().rev() {
         let offset = vec2(m.pane_card_step[0], -m.pane_card_step[1]) * (k as f32 - 1.0) * scale;
         let area = Rect::from_center_size(stack.center() + offset, card);
-        if entry.kind == EntryKind::Dir || !thumbs::paint(ui, palette, thumbs, entry, area, false) {
-            art::paint_entry(ui.painter(), Rect::from_center_size(area.center(), Vec2::splat(card.min_elem() * 0.85)), entry);
+        let art = Rect::from_center_size(area.center(), Vec2::splat(card.min_elem() * 0.85));
+        if entry.kind == EntryKind::Dir {
+            thumbs::paint_folder(ui, thumbs, entry, art);
+        } else if !thumbs::paint(ui, palette, thumbs, entry, area, false) {
+            art::paint_entry(ui.painter(), art, entry);
         }
     }
 
@@ -491,6 +495,7 @@ fn preview_tab(
     palette: &Palette,
     entry: &Entry,
     cache: &mut PreviewCache,
+    thumbs: &mut ThumbCache,
     body: Rect,
     look: PaneLook<'_>,
 ) -> Option<PaneAction> {
@@ -503,7 +508,11 @@ fn preview_tab(
         let wanted = if look.art_h > 0.0 { look.art_h } else { m.pane_art_h };
         let art_h = wanted.min(most).max(m.pane_art_min.min(most));
         let art = Rect::from_min_size(body.min, vec2(body.width(), art_h));
-        paint_art(ui, palette, entry, cache, art);
+        if entry.kind == EntryKind::Dir {
+            thumbs::paint_folder(ui, thumbs, entry, Rect::from_center_size(art.center(), Vec2::splat(m.pane_icon)));
+        } else {
+            paint_art(ui, palette, entry, cache, art);
+        }
         let divider = Rect::from_min_size(pos2(body.left() - m.page_pad, art.bottom() + 4.0), vec2(body.width() + 2.0 * m.page_pad, 13.0));
         action = art_divider(ui, palette, divider, art.top(), most);
         divider.bottom()

@@ -94,6 +94,13 @@ pub enum ThumbEvent {
         mtime: SystemTime,
         excerpt: String,
     },
+    /// The photos a folder shows on its icon, with their own mtimes: the UI
+    /// asks for each like for any other picture.
+    Folder {
+        path: PathBuf,
+        mtime: SystemTime,
+        photos: Arc<[(PathBuf, SystemTime)]>,
+    },
     Failed(ThumbFailed),
 }
 
@@ -114,6 +121,8 @@ pub enum ThumbSource {
     /// An EPUB book with an embedded cover picture.
     Epub,
     Text,
+    /// The photos inside. Not told by the name, but by what is on the disk.
+    Folder,
 }
 
 pub fn source_for(path: &Path) -> Option<ThumbSource> {
@@ -335,6 +344,10 @@ fn render_regular_thumbnail(root: &Path, job: &Job, stop: &AtomicBool) -> ThumbE
             None => failed_request(request),
         };
     }
+    if source == ThumbSource::Folder {
+        let photos = folder_photos(&path);
+        return if photos.is_empty() { failed_request(request) } else { ThumbEvent::Folder { path, mtime, photos } };
+    }
     let uri = file_uri(&path);
     match render_apart(&path, source, request.size.pixels(), stop) {
         Rendered::Picture { image: rgba, length_ms, source_size } => {
@@ -367,6 +380,29 @@ fn render_regular_thumbnail(root: &Path, job: &Job, stop: &AtomicBool) -> ThumbE
             transient: true,
         }),
     }
+}
+
+/// The first photos of a folder by name, among the first entries it gives: a
+/// folder with a hundred thousand files is not read to the end for its icon.
+fn folder_photos(folder: &Path) -> Arc<[(PathBuf, SystemTime)]> {
+    const LOOKED_AT: usize = 500;
+    const SHOWN: usize = 2;
+    let mut names: Vec<_> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .take(LOOKED_AT)
+        .map(|entry| entry.file_name())
+        .filter(|name| !name.as_encoded_bytes().starts_with(b"."))
+        .filter(|name| matches!(source_for(Path::new(name)), Some(ThumbSource::Image | ThumbSource::Magick)))
+        .collect();
+    names.sort_by(|a, b| qk_core::natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
+    let photo = |name| {
+        let path = folder.join(name);
+        let metadata = std::fs::metadata(&path).ok().filter(|md| md.is_file())?;
+        Some((path, metadata.modified().ok()?))
+    };
+    names.into_iter().filter_map(photo).take(SHOWN).collect()
 }
 
 /// Only cheap answers: never waits for a video frame, PDF page or image decode.
@@ -451,6 +487,15 @@ fn render_apart(path: &Path, source: ThumbSource, max: u32, stop: &AtomicBool) -
         Outcome::Done(answer) => from_worker(&answer, max).unwrap_or(Rendered::Broken),
         Outcome::Crashed(_) => Rendered::Broken,
         Outcome::Stopped(_) => Rendered::Later,
+    }
+}
+
+/// The picture that stands for a file, at most `max` pixels wide or tall; read apart, as the
+/// thumbnails are. `None` for what has only an icon or a text.
+pub fn picture(path: &Path, max: u32) -> Option<image::DynamicImage> {
+    match render_apart(path, source_for(path)?, max, &AtomicBool::new(false)) {
+        Rendered::Picture { image, .. } => Some(image.into()),
+        _ => None,
     }
 }
 
@@ -556,7 +601,7 @@ fn render_with_stop(
             .and_then(|bytes| decode_image_bytes(&bytes))
             .map(|p| (p, None, None))
             .ok_or(Rendered::Broken),
-        ThumbSource::Text => Err(Rendered::Broken),
+        ThumbSource::Text | ThumbSource::Folder => Err(Rendered::Broken),
     };
     match picture {
         Ok((picture, length_ms, explicit_size)) => {
@@ -1599,10 +1644,11 @@ fn decode_loop(root: &Path, shared: &Scheduler, heavy: bool, events: &Sender<Thu
     while let Some(mut job) = shared.take(heavy) {
         if job.disk.is_none() {
             // Each decoder classifies its own job, with one stat and no mutex.
-            let Some(metadata) = source_metadata(&job.request.path).ok().filter(|md| md.is_file()) else {
+            let Some(metadata) = source_metadata(&job.request.path).ok().filter(|md| md.is_file() || md.is_dir()) else {
                 shared.complete(&job.request, failed_request(&job.request), events, wake);
                 continue;
             };
+            if metadata.is_dir() { job.source = Some(ThumbSource::Folder); }
             let device = metadata.dev();
             job.disk = Some((device, disk_speed(disks, device, &job.request.path)));
             let needs_heavy = matches!(job.source, Some(ThumbSource::Video | ThumbSource::Audio | ThumbSource::Pdf | ThumbSource::OpenDocument | ThumbSource::Magick | ThumbSource::Comic | ThumbSource::Epub))
@@ -1673,6 +1719,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_folder_answers_with_its_first_photos() {
+        // The folder's own name says nothing, even when it ends like a picture's.
+        let dir = scratch("folder.png");
+        let folder = |path: &Path| ThumbRequest {
+            path: path.into(),
+            mtime: std::fs::metadata(path).unwrap().modified().unwrap(),
+            size: ThumbSize::Normal,
+        };
+        assert!(matches!(answer(&dir.join("cache"), &folder(&dir)), ThumbEvent::Failed(f) if !f.transient));
+        for name in ["10.png", "2.jpg", "3.JPEG", ".0.png", "1.txt", "1.svg"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        std::fs::create_dir(dir.join("1.png")).unwrap();
+        let ThumbEvent::Folder { path, photos, .. } = answer(&dir.join("cache"), &folder(&dir)) else { panic!("no photos") };
+        assert_eq!(path, dir);
+        assert_eq!(photos.iter().map(|(p, _)| p.file_name().unwrap().to_str().unwrap()).collect::<Vec<_>>(), ["2.jpg", "3.JPEG"]);
+        assert_eq!(photos[0].1, std::fs::metadata(dir.join("2.jpg")).unwrap().modified().unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

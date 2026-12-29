@@ -127,19 +127,27 @@ def sheet16(color):
         f'<g id="fold"><path d="M9.5 1L13 4.5h-2.7a.8.8 0 0 1-.8-.8z" fill="{fold}"/></g>', 16)
 
 
-def folder64(symbol=""):
+def folder64(symbol="", photos=None):
+    """`photos` draws one layer of the folder that photos stick out of: "back"
+    goes under them and "front", which starts lower, over them."""
+    top = 34 if photos else 18
     back, deep = shade(FOLDER, 0.8), shade(FOLDER, 0.56)
-    body = (
+    behind = (
         '<g id="back">'
         f'<path d="M7.5 7h13.6a3 3 0 0 1 2.2.95L26.6 11.5H56.5a3 3 0 0 1 3 3V51a3 3 0 0 1-3 3h-49a3 3 0 0 1-3-3V10a3 3 0 0 1 3-3z" fill="{back}"/>'
-        '<rect x="8" y="14.5" width="48" height="8" rx="1.5" fill="#fff" opacity=".85"/>'
+        + ("" if photos else '<rect x="8" y="14.5" width="48" height="8" rx="1.5" fill="#fff" opacity=".85"/>') +
         '</g>'
+    )
+    front = (
         '<g id="front">'
-        f'<path d="M7.5 18h49a3 3 0 0 1 3 3v33a3 3 0 0 1-3 3h-49a3 3 0 0 1-3-3V21a3 3 0 0 1 3-3z" fill="{FOLDER}"/>'
-        '<path d="M7.5 18h49a3 3 0 0 1 3 3v1a3 3 0 0 0-3-3h-49a3 3 0 0 0-3 3v-1a3 3 0 0 1 3-3z" fill="#fff" opacity=".25"/>'
+        f'<path d="M7.5 {top}h49a3 3 0 0 1 3 3v{51 - top}a3 3 0 0 1-3 3h-49a3 3 0 0 1-3-3V{top + 3}a3 3 0 0 1 3-3z" fill="{FOLDER}"/>'
+        f'<path d="M7.5 {top}h49a3 3 0 0 1 3 3v1a3 3 0 0 0-3-3h-49a3 3 0 0 0-3 3v-1a3 3 0 0 1 3-3z" fill="#fff" opacity=".25"/>'
         '<path d="M4.5 53.5v.5a3 3 0 0 0 3 3h49a3 3 0 0 0 3-3v-.5a3 3 0 0 1-3 3h-49a3 3 0 0 1-3-3z" fill="#000" opacity=".2"/>'
         '</g>'
     )
+    if photos:
+        return svg(behind if photos == "back" else front)
+    body = behind + front
     if symbol:
         body += f'<g id="glyph">{glyph(symbol, deep, (32, 38.5), 20)}</g>'
     return svg(body)
@@ -247,6 +255,8 @@ def main():
         open(os.path.join(OUT, f"type-{name}-16.svg"), "w").write(sheet16(color))
     for name, icon in FOLDERS:
         open(os.path.join(OUT, f"{name}.svg"), "w").write(folder64(icon))
+    for layer in ("back", "front"):
+        open(os.path.join(OUT, f"folder-photos-{layer}.svg"), "w").write(folder64(photos=layer))
     open(os.path.join(OUT, "folder-16.svg"), "w").write(folder16())
     print(f"{len(TYPES)} types, {len(FOLDERS)} folders -> {OUT}")
 

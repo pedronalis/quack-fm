@@ -103,12 +103,20 @@ fn wait_child_bounded(child: &mut std::process::Child, limit: std::time::Duratio
 pub fn path_items(paths: &[PathBuf], cut: bool) -> Vec<(String, Vec<u8>)> {
     // The bytes as they are: a name that is not UTF-8 still pastes as itself.
     let text = paths.iter().map(|p| p.as_os_str().as_bytes()).collect::<Vec<_>>().join(&b'\n');
-    vec![
+    let mut items = vec![
         ("x-special/gnome-copied-files".into(), build_gnome_copied_files(paths, cut).into_bytes()),
         ("text/uri-list".into(), build_uri_list(paths).into_bytes()),
         ("text/plain;charset=utf-8".into(), text),
-    ]
+    ];
+    if cut {
+        items.push((CUT_MARK.into(), b"1".to_vec()));
+    }
+    items
 }
+
+/// Offered with every cut, and by nobody else: the clipboard still holds
+/// this app's cut as long as its selection has it.
+pub const CUT_MARK: &str = "application/x-quack-cut";
 
 /// A text as the clipboard offers it, in the names other programs ask for.
 pub fn text_items(text: &str) -> Vec<(String, Vec<u8>)> {

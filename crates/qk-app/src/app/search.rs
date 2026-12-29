@@ -132,8 +132,11 @@ impl QuackApp {
             .flat_map(|entries| entries.iter())
             .map(|e| (e.path.clone(), e.is_dir()))
             .collect();
-        let files: Vec<PathBuf> = self
-            .targets(path.as_deref())
+        let targets = match &path {
+            Some(path) => self.targets(Some(path)),
+            None => self.selected_paths(),
+        };
+        let files: Vec<PathBuf> = targets
             .into_iter()
             .filter(|p| listed.get(p).is_some_and(|&dir| qk_ui::menu::offered(action.kinds, p, dir)))
             .collect();

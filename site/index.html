@@ -67,6 +67,68 @@
       </div>
     </div>
 
+    <section>
+      <h2>100,000 files in one folder</h2>
+      <p>Flea is ready first and uses the least memory.</p>
+      <table>
+        <thead>
+          <tr><th scope="col">File manager</th><th scope="col" class="ready">Ready</th><th scope="col">First window</th><th scope="col">Memory</th><th scope="col">Processor</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Flea <span>0.6.1</span></th>
+            <td class="ready"><div class="bar" style="--at:0.0052">0.14 s</div></td>
+            <td>0.06 s</td>
+            <td>82 MiB</td>
+            <td>0.27 s</td>
+          </tr>
+          <tr>
+            <th scope="row">Strata <span>1.5.1</span></th>
+            <td class="ready"><div class="bar" style="--at:0.0149">0.39 s</div></td>
+            <td>0.14 s</td>
+            <td>224 MiB</td>
+            <td>0.52 s</td>
+          </tr>
+          <tr class="own">
+            <th scope="row">Quack <span>0.1.2</span></th>
+            <td class="ready"><div class="bar" style="--at:0.0154">0.40 s</div></td>
+            <td>0.04 s</td>
+            <td>111 MiB</td>
+            <td>0.44 s</td>
+          </tr>
+          <tr>
+            <th scope="row">Dolphin <span>26.12</span></th>
+            <td class="ready"><div class="bar" style="--at:0.0707">1.85 s</div></td>
+            <td>0.15 s</td>
+            <td>226 MiB</td>
+            <td>3.20 s</td>
+          </tr>
+          <tr>
+            <th scope="row">Nautilus <span>51.2</span></th>
+            <td class="ready"><div class="bar" style="--at:0.1009">2.64 s</div></td>
+            <td>0.31 s</td>
+            <td>301 MiB</td>
+            <td>3.50 s</td>
+          </tr>
+          <tr>
+            <th scope="row">Thunar <span>4.20.11</span></th>
+            <td class="ready"><div class="bar" style="--at:0.3262">8.53 s</div></td>
+            <td>0.26 s</td>
+            <td>391 MiB</td>
+            <td>9.19 s</td>
+          </tr>
+          <tr>
+            <th scope="row">PCManFM <span>1.4.0</span></th>
+            <td class="ready"><div class="bar" style="--at:1.0000">26.2 s</div></td>
+            <td>0.14 s</td>
+            <td>148 MiB</td>
+            <td>51.6 s</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="method">Median of three openings on an i9-10900K with Intel UHD 630 graphics. <a href="https://github.com/pedronalis/quack-fm/blob/main/scripts/bench-folder.py">Method and script</a></p>
+    </section>
+
     <section class="pair">
       <div>
         <h2>What Quack won't have</h2>
@@ -75,7 +137,7 @@
           <div><dt>Plugins</dt><dd>Custom actions already run your own command on the selected files.</dd></div>
           <div><dt>System cleanup</dt><dd>It only empties the trash.</dd></div>
           <div><dt>More languages</dt><dd>English and Portuguese, because every screen has to be checked in each one.</dd></div>
-          <div><dt>Ads or telemetry</dt><dd>The app never goes online by itself.</dd></div>
+          <div><dt>Ads or telemetry</dt><dd>None. The app only goes online by itself if you turn on the notice for new versions.</dd></div>
         </dl>
       </div>
       <div>

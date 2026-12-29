@@ -31,6 +31,8 @@ pub struct StatusInfo {
     pub op: Option<(String, f32)>,
     /// Said after the count and the selection ("4.2 GB in total").
     pub suffix: Option<String>,
+    /// The version that is out, newer than this one.
+    pub release: Option<String>,
 }
 
 /// "1 item", "12 items", "6 results".
@@ -60,7 +62,8 @@ pub fn shuttle(painter: &egui::Painter, palette: &Palette, bar: Rect, scanned: u
     painter.rect_filled(fill, CornerRadius::same(1), palette.text);
 }
 
-pub fn show(ui: &mut Ui, palette: &Palette, info: &StatusInfo) {
+/// Whether the notice of a newer version was clicked.
+pub fn show(ui: &mut Ui, palette: &Palette, info: &StatusInfo) -> bool {
     let rect = ui.max_rect();
     let painter = ui.painter();
     deco::rule(painter, pos2(rect.left(), rect.top() + 0.5), pos2(rect.right(), rect.top() + 0.5), palette.separator, palette);
@@ -132,6 +135,20 @@ pub fn show(ui: &mut Ui, palette: &Palette, info: &StatusInfo) {
         right = drawn.left() - 16.0;
     }
 
+    let mut clicked = false;
+    if let Some(version) = &info.release {
+        let divider = right - 3.0;
+        painter.line_segment(
+            [pos2(divider, rect.center().y - 6.0), pos2(divider, rect.center().y + 6.0)],
+            egui::Stroke::new(palette.hairline(), palette.separator_strong),
+        );
+        let area = Rect::from_min_max(inner.min, pos2((divider - 9.0).max(inner.left()), inner.bottom()));
+        let text = trf!("Version {version} is out", "Versão {version} disponível");
+        let (drawn, hit) = deco::web_link(ui, palette, area, &text, font.clone(), palette.text);
+        clicked = hit;
+        right = drawn.left() - 16.0;
+    }
+
     let left = match &info.message {
         Some(message) => (message.clone(), palette.text_secondary),
         None => {
@@ -151,6 +168,7 @@ pub fn show(ui: &mut Ui, palette: &Palette, info: &StatusInfo) {
     };
     let area = Rect::from_min_max(inner.min, pos2(right.max(inner.left() + 1.0), inner.bottom()));
     deco::label_in(ui, area, &left.0, font, left.1);
+    clicked
 }
 
 #[cfg(test)]

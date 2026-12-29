@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use egui::ViewportCommand;
 
+use qk_core::group::GroupBy;
 use qk_core::config::{PANE_WIDTHS, SIDEBAR_WIDTHS};
 use qk_core::{
     Config, Entry, FirstColumn, FolderSize, ListColumn,
@@ -63,7 +64,7 @@ impl QuackApp {
             for left in [true, false] {
                 let is_active = left == left_active;
                 let rect = if left { full.with_max_x(mid) } else { full.with_min_x(mid) };
-                let (entries, marked, dir, cursor, mode, pane_cols, pane_widths, load, sort, order) = if is_active {
+                let (entries, marked, dir, cursor, mode, pane_cols, pane_widths, load, sort, order, col) = if is_active {
                     let col = tab.columns.stack.last();
                     let entries: &[Entry] = col.and_then(|c| c.entries()).map_or(&[][..], |v| v.as_slice());
                     let load = col.map(|c| &c.load);
@@ -72,7 +73,7 @@ impl QuackApp {
                         ViewMode::Columns => ViewMode::List,
                         other => other,
                     };
-                    (entries, &mine_marked, mine_dir.as_path(), cursor, mode, tab.pane_columns.as_deref(), &tab.pane_widths, load, mine_sort, mine_order)
+                    (entries, &mine_marked, mine_dir.as_path(), cursor, mode, tab.pane_columns.as_deref(), &tab.pane_widths, load, mine_sort, mine_order, col)
                 } else {
                     let col = split.other.columns.stack.last();
                     let entries: &[Entry] = col.and_then(|c| c.entries()).map_or(&[][..], |v| v.as_slice());
@@ -82,13 +83,13 @@ impl QuackApp {
                         ViewMode::Columns => ViewMode::List,
                         other => other,
                     };
-                    (entries, &other_marked, other_dir.as_path(), cursor, mode, split.other.pane_columns.as_deref(), &split.other.pane_widths, load, other_sort, other_order)
+                    (entries, &other_marked, other_dir.as_path(), cursor, mode, split.other.pane_columns.as_deref(), &split.other.pane_widths, load, other_sort, other_order, col)
                 };
                 let pane_items = palette.items(f32::from(self.config.item_size.get(view_kind(mode))) / 100.0);
                 let mut dim = pane_items;
                 dim.text = pane_items.text_secondary;
                 let pal = if is_active { &pane_items } else { &dim };
-                let pane_options = ColumnsOptions { sort, order, view: mode, ..options };
+                let pane_options = ColumnsOptions { sort, order, view: mode, group: col.filter(|_| groups(mode)).map(|c| c.grouping.0), ..options };
                 if !is_active {
                     ui.painter().rect_filled(rect, 0.0, palette.pane);
                 }
@@ -514,6 +515,7 @@ impl QuackApp {
             folders_first: self.config.folders_first,
             // Only the list shows them: the other views skip the file reads.
             media: self.config.list_media() && self.w.chrome.view == ViewMode::List,
+            group: Default::default(),
         }
     }
 
@@ -1074,6 +1076,22 @@ impl QuackApp {
         self.reload();
     }
 
+    /// The folder in focus gathers its items by `group` from now on.
+    pub(super) fn set_group(&mut self, group: GroupBy) {
+        if self.shown_group().is_none() {
+            return;
+        }
+        let dir = self.focus_dir();
+        self.config.remember_folder_group(&dir, group);
+        self.service.save_config(self.config.clone());
+    }
+
+    /// How the items on screen are gathered; `None` where nothing is.
+    pub(super) fn shown_group(&self) -> Option<GroupBy> {
+        let plain = self.in_results() || self.in_recent() || self.in_trash() || self.settings_open();
+        self.columns().stack.last().filter(|_| !plain && groups(self.w.chrome.view)).map(|c| c.grouping.0)
+    }
+
     /// The view and sort `dir` shows in: its own choice, its nearest
     /// ancestor's, or the defaults.
     pub(super) fn view_for(&self, dir: &Path) -> (ViewMode, SortKey, SortOrder) {
@@ -1337,6 +1355,11 @@ pub(super) fn crumbs_for(dir: &Path, disks: &[DiskView], network: &[qk_core::net
         }
     }
     crumbs
+}
+
+/// Only the list and the icons can show their items in groups.
+pub(super) fn groups(view: ViewMode) -> bool {
+    matches!(view, ViewMode::List | ViewMode::Icons)
 }
 
 /// The view and sort `dir` shows in: its own choice, its nearest ancestor's,

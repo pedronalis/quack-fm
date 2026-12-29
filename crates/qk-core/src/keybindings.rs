@@ -28,6 +28,33 @@ pub const SHORTCUTS: [(&str, &str, &[&str]); 22] = [
     ("Settings", "Configurações", &["Ctrl", ","]),
 ];
 
+/// Keys with a job that Settings › Keyboard does not list, so nothing else may
+/// take them: `(in English, in Portuguese, chords)`.
+const FIXED: [(&str, &str, &[&str]); 22] = [
+    ("Copy", "Copiar", &["Ctrl+C"]),
+    ("Cut", "Recortar", &["Ctrl+X"]),
+    ("Paste", "Colar", &["Ctrl+V"]),
+    ("Select all", "Selecionar tudo", &["Ctrl+A"]),
+    ("Invert selection", "Inverter seleção", &["Ctrl+Shift+I"]),
+    ("Select by pattern", "Selecionar por padrão", &["Ctrl+S"]),
+    ("Sort by", "Ordenar por", &["Ctrl+Shift+S", "Ctrl+Alt+S"]),
+    ("Redo", "Refazer", &["Ctrl+Shift+Z"]),
+    ("Move to Trash", "Mover para a Lixeira", &["Del"]),
+    ("Create link", "Criar atalho", &["Ctrl+Shift+M"]),
+    ("Search here", "Buscar aqui", &["Ctrl+Shift+F"]),
+    ("Close tab", "Fechar aba", &["Ctrl+W"]),
+    ("Reopen closed tab", "Reabrir aba fechada", &["Ctrl+Shift+T"]),
+    ("Switch tab", "Trocar de aba", &["Ctrl+Tab", "Ctrl+Shift+Tab"]),
+    ("Switch view", "Trocar de vista", &["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4"]),
+    ("Item size", "Tamanho dos itens", &["Ctrl+=", "Ctrl++", "Ctrl+Shift+=", "Ctrl+Shift++", "Ctrl+-", "Ctrl+0"]),
+    ("Parent folder", "Pasta acima", &["Alt+Up"]),
+    ("Preview panel", "Painel de prévia", &["Alt+P"]),
+    ("Two panes", "Dois painéis", &["F3"]),
+    ("Next region", "Próxima região", &["F6", "Shift+F6"]),
+    ("Commands", "Comandos", &["Ctrl+Shift+P"]),
+    ("Quit", "Sair", &["Ctrl+Q"]),
+];
+
 /// Shortcuts that hold a single rebindable chord (range hints like `Ctrl+1…4` are fixed).
 pub fn is_rebindable(id: &str) -> bool {
     !matches!(id, "Switch view" | "Item size")
@@ -73,6 +100,41 @@ impl KeyBinding {
     pub fn matches_modifiers(&self, ctrl: bool, shift: bool, alt: bool, super_key: bool) -> bool {
         self.ctrl == ctrl && self.shift == shift && self.alt == alt && self.super_key == super_key
     }
+
+    /// Whether a custom action may have it: with Ctrl, Alt or Super, or an F
+    /// key. A letter alone finds a file by its name, and an arrow walks the list.
+    pub fn suits_an_action(&self) -> bool {
+        let f_key = self.key.strip_prefix('F').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        self.ctrl || self.alt || self.super_key || f_key
+    }
+}
+
+/// Who wants a chord: the one it has already does not stand in its way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asking<'a> {
+    Shortcut(&'a str),
+    /// A custom action by its place in the list, `None` for a new one.
+    Action(Option<usize>),
+}
+
+/// What `chord` does already, by the name on screen.
+pub fn taken_by(chord: &KeyBinding, config: &crate::config::Config, asking: Asking) -> Option<String> {
+    let same = |spec: &str| parse(spec).as_ref() == Some(chord);
+    let name = |english: &str, portuguese: &str| if crate::lang::pt() { portuguese.into() } else { english.into() };
+    for (id, portuguese, keys) in SHORTCUTS {
+        // A chord typed wrong in the file leaves the default in place.
+        let own = config.keybindings.get(id).filter(|spec| parse(spec).is_some());
+        if asking != Asking::Shortcut(id) && is_rebindable(id) && own.map_or_else(|| same(&keys.join("+")), |spec| same(spec)) {
+            return Some(name(id, portuguese));
+        }
+    }
+    if let Some((english, portuguese, _)) = FIXED.iter().find(|(.., chords)| chords.iter().any(|spec| same(spec))) {
+        return Some(name(english, portuguese));
+    }
+    let mut actions = config.actions.iter().enumerate();
+    actions
+        .find(|(index, action)| asking != Asking::Action(Some(*index)) && action.shortcut.as_deref().is_some_and(same))
+        .map(|(_, action)| action.name.clone())
 }
 
 /// Parses a chord like `"ctrl + shift + k"`, `"f12"`, `"Super+Tab"`, `"Ctrl+["`.
@@ -188,6 +250,51 @@ fn display_key(canonical: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chord_has_one_owner() {
+        let mut config = crate::config::Config::default();
+        let owner = |config: &crate::config::Config, spec: &str, asking| taken_by(&parse(spec).unwrap(), config, asking);
+        let new = Asking::Action(None);
+        assert_eq!(owner(&config, "ctrl+d", new).as_deref(), Some("Duplicate"));
+        assert_eq!(owner(&config, "Ctrl+D", Asking::Shortcut("Duplicate")), None);
+        assert_eq!(owner(&config, "Ctrl+C", new).as_deref(), Some("Copy"));
+        assert_eq!(owner(&config, "Ctrl+2", Asking::Shortcut("Search")).as_deref(), Some("Switch view"));
+        assert_eq!(owner(&config, "Ctrl+Alt+J", new), None);
+
+        // Moved elsewhere, a shortcut leaves its old chord free; typed wrong, it does not.
+        config.keybindings.insert("Duplicate".into(), "Ctrl+J".into());
+        config.keybindings.insert("Undo".into(), "Ctrl+Nada".into());
+        assert_eq!(owner(&config, "Ctrl+D", new), None);
+        assert_eq!(owner(&config, "Ctrl+J", new).as_deref(), Some("Duplicate"));
+        assert_eq!(owner(&config, "Ctrl+Z", new).as_deref(), Some("Undo"));
+
+        config.actions.push(crate::exec::UserAction {
+            name: "Convert to JPG".into(),
+            command: "magick %f %n.jpg".into(),
+            kinds: Default::default(),
+            shortcut: Some("Ctrl+Alt+J".into()),
+        });
+        assert_eq!(owner(&config, "Ctrl+Alt+J", new).as_deref(), Some("Convert to JPG"));
+        assert_eq!(owner(&config, "Ctrl+Alt+J", Asking::Shortcut("Search")).as_deref(), Some("Convert to JPG"));
+        assert_eq!(owner(&config, "Ctrl+Alt+J", Asking::Action(Some(0))), None);
+    }
+
+    #[test]
+    fn every_fixed_chord_is_a_chord() {
+        for (name, _, chords) in FIXED {
+            for spec in chords {
+                assert!(parse(spec).is_some(), "{name}: {spec}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_action_leaves_letters_and_arrows_alone() {
+        let suits = |spec: &str| parse(spec).unwrap().suits_an_action();
+        assert!(suits("Ctrl+J") && suits("Alt+Shift+J") && suits("Super+J") && suits("F7") && suits("Shift+F12"));
+        assert!(!suits("J") && !suits("F") && !suits("Shift+J") && !suits("Space") && !suits("Shift+↓") && !suits("Shift+Del"));
+    }
 
     #[test]
     fn normalizes_modifiers_and_special_keys_case_insensitively() {

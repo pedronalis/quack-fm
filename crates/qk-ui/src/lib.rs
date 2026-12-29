@@ -34,6 +34,7 @@ pub mod rename;
 pub mod path_box;
 pub mod picker_bar;
 pub mod search_results;
+mod sections;
 pub mod select_pattern;
 pub mod settings;
 pub mod sidebar;

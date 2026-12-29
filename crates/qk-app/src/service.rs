@@ -201,6 +201,11 @@ pub enum ServiceEvent {
     ClipboardText { viewport: egui::ViewportId, text: Option<String>, system: bool },
     /// The desktop's dark preference (`None`: it states none).
     SystemTheme(Option<bool>),
+    /// The version out there, when it is newer than this one.
+    Release(Option<String>),
+    /// A file is ready for a phone, for as long as the offer lives.
+    PhoneReady { id: u64, offer: Box<(qk_core::phone::Offer, qk_core::Entry)> },
+    PhoneSent(u64),
     /// How many operations currently sit in the undo journal.
     UndoCount(usize),
 }
@@ -848,6 +853,64 @@ impl Service {
         self.live_listings.retain(generations);
     }
 
+    pub fn ask_release(&self) {
+        let (events, ctx) = (self.event_tx.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            let kept = qk_core::places::data_dir().join("release");
+            let newer = qk_core::release::newer(&kept, env!("CARGO_PKG_VERSION"), qk_core::release::ask);
+            if events.send(ServiceEvent::Release(newer)).is_ok() { ctx.request_repaint(); }
+        });
+    }
+
+    /// Opens an address in the browser.
+    pub fn open_page(&self, address: &'static str) {
+        let (events, ctx) = (self.event_tx.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            let asked = std::time::Instant::now();
+            let opened = std::process::Command::new("xdg-open")
+                .arg(address)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            // `xdg-open` may stay as the browser itself: how that ends later is not an answer.
+            let answered = asked.elapsed() < Duration::from_secs(10);
+            if answered && !opened.is_ok_and(|status| status.success()) {
+                let _ = events.send(ServiceEvent::Notice(trf!("Could not open {address}", "Não foi possível abrir {address}")));
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    /// Offers a file to a phone; the answer is `PhoneReady`, or a notice.
+    pub fn send_to_phone(&self, id: u64, path: PathBuf) {
+        let (events, ctx) = (self.event_tx.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            let picture = qk_media::thumb::source_for(&path).map(|_| {
+                let path = path.clone();
+                move || {
+                    let mut png = std::io::Cursor::new(vec![]);
+                    qk_media::thumb::picture(&path, 512)?.write_to(&mut png, image::ImageFormat::Png).ok()?;
+                    Some(png.into_inner())
+                }
+            });
+            let sent = {
+                let (events, ctx) = (events.clone(), ctx.clone());
+                move || if events.send(ServiceEvent::PhoneSent(id)).is_ok() { ctx.request_repaint(); }
+            };
+            let ready = std::fs::metadata(&path).and_then(|about| {
+                let name = path.file_name().unwrap_or_default().to_os_string();
+                let entry = qk_core::Entry::new(name, path.clone(), qk_core::EntryKind::File).with_metadata(&about);
+                Ok(Box::new((qk_core::phone::Offer::start(&path, picture, sent)?, entry)))
+            });
+            let _ = events.send(match ready {
+                Ok(offer) => ServiceEvent::PhoneReady { id, offer },
+                Err(error) => ServiceEvent::Notice(trf!("Could not send to phone: {error}", "Não foi possível enviar para o celular: {error}")),
+            });
+            ctx.request_repaint();
+        });
+    }
+
     pub fn open_terminal(&self, dir: PathBuf) {
         let events = self.event_tx.clone();
         let ctx = self.ctx.clone();
@@ -1086,6 +1149,49 @@ pub(super) fn add_media_facts(listing: &mut Listing) {
     for entry in listing.entries.iter_mut().filter(|entry| known(entry).is_some()) {
         let facts = facts.next().flatten();
         entry.media = facts.map(|facts| Box::new(qk_core::MediaInfo { size: facts.size, length_ms: facts.length_ms }));
+    }
+}
+
+/// Opt-in benchmark receipt; runs on listing workers only.
+pub(super) fn trace_listing(state: &str, gen: u64, dir: &std::path::Path, started: std::time::Instant) {
+    #[cfg(feature = "test-hooks")]
+    if std::env::var_os("QUACK_DEBUG_LISTING").is_some() {
+        qk_core::to_stderr!("listing state={state} gen={gen} elapsed_ms={:.3} at_us={} dir={}",
+            started.elapsed().as_secs_f64() * 1000.0,
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros(), dir.display());
+    }
+    #[cfg(not(feature = "test-hooks"))]
+    let _ = (state, gen, dir, started);
+}
+
+/// Every expensive stage has its own cancellation boundary. An in-flight
+/// read may finish, but its media pass and publication are no longer wanted.
+pub(super) fn current_listing(
+    live: &AtomicBool,
+    read: impl FnOnce() -> Listing,
+    media: impl FnOnce(&mut Listing),
+) -> Result<Listing, &'static str> {
+    if !live.load(Ordering::Acquire) { return Err("discarded-before-read"); }
+    let mut listing = read();
+    if !live.load(Ordering::Acquire) { return Err("discarded-before-media"); }
+    media(&mut listing);
+    if !live.load(Ordering::Acquire) { return Err("discarded-before-publish"); }
+    Ok(listing)
+}
+
+#[derive(Default)]
+pub(super) struct Stamped<T> {
+    stamp: Option<u64>,
+    value: T,
+}
+
+impl<T> Stamped<T> {
+    fn get(&mut self, stamp: u64, read: impl FnOnce() -> T) -> &mut T {
+        if self.stamp != Some(stamp) {
+            self.value = read();
+            self.stamp = Some(stamp);
+        }
+        &mut self.value
     }
 }
 
@@ -1474,47 +1580,3 @@ mod tests {
         let _ = std::fs::remove_file(&other);
     }
 }
-
-/// Opt-in benchmark receipt; runs on listing workers only.
-pub(super) fn trace_listing(state: &str, gen: u64, dir: &std::path::Path, started: std::time::Instant) {
-    #[cfg(feature = "test-hooks")]
-    if std::env::var_os("QUACK_DEBUG_LISTING").is_some() {
-        qk_core::to_stderr!("listing state={state} gen={gen} elapsed_ms={:.3} at_us={} dir={}",
-            started.elapsed().as_secs_f64() * 1000.0,
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros(), dir.display());
-    }
-    #[cfg(not(feature = "test-hooks"))]
-    let _ = (state, gen, dir, started);
-}
-
-/// Every expensive stage has its own cancellation boundary. An in-flight
-/// read may finish, but its media pass and publication are no longer wanted.
-pub(super) fn current_listing(
-    live: &AtomicBool,
-    read: impl FnOnce() -> Listing,
-    media: impl FnOnce(&mut Listing),
-) -> Result<Listing, &'static str> {
-    if !live.load(Ordering::Acquire) { return Err("discarded-before-read"); }
-    let mut listing = read();
-    if !live.load(Ordering::Acquire) { return Err("discarded-before-media"); }
-    media(&mut listing);
-    if !live.load(Ordering::Acquire) { return Err("discarded-before-publish"); }
-    Ok(listing)
-}
-
-#[derive(Default)]
-pub(super) struct Stamped<T> {
-    stamp: Option<u64>,
-    value: T,
-}
-
-impl<T> Stamped<T> {
-    fn get(&mut self, stamp: u64, read: impl FnOnce() -> T) -> &mut T {
-        if self.stamp != Some(stamp) {
-            self.value = read();
-            self.stamp = Some(stamp);
-        }
-        &mut self.value
-    }
-}
-

@@ -86,12 +86,14 @@ pub struct QuackApp {
     undos_in_flight: usize,
     stale_undos: usize,
     next_app_picker: u64,
+    next_phone: u64,
     ops: OpsState,
     clipboard_cut: bool,
     /// Items this app last put in the clipboard, for "Paste 3 items".
     clipboard_count: usize,
     /// Wayland selection generation recorded when Quack wrote files to the clipboard.
     clipboard_gen: Option<u64>,
+    cut: Option<PendingCut>,
     /// Operations currently sitting in the undo journal.
     undo_count: usize,
     debug_hooks: Option<crate::debug::Hooks>,
@@ -115,6 +117,9 @@ pub struct QuackApp {
     /// Files with any tag, counted once each.
     tagged_files: Option<i64>,
     tag_counts_asked: Option<Instant>,
+    /// The version out there, when newer, and when it was asked.
+    newer_release: Option<String>,
+    release_asked: Option<Instant>,
     tag_counts_stale: bool,
     /// Tags being deleted: (id, bit), waiting for the index's list of their files.
     dropping_tags: Vec<(String, u8)>,
@@ -295,10 +300,12 @@ impl QuackApp {
             undos_in_flight: 0,
             stale_undos: 0,
             next_app_picker: 0,
+            next_phone: 0,
             ops: OpsState::default(),
             clipboard_cut: false,
             clipboard_count: 0,
             clipboard_gen: None,
+            cut: None,
             undo_count: 0,
             debug_hooks: crate::debug::Hooks::from_env(),
             searcher,
@@ -315,6 +322,8 @@ impl QuackApp {
             tag_counts: HashMap::new(),
             tagged_files: None,
             tag_counts_asked: None,
+            newer_release: None,
+            release_asked: None,
             tag_counts_stale: true,
             dropping_tags: Vec::new(),
             recent_file: qk_core::places::data_dir().with_file_name("recently-used.xbel"),
@@ -470,6 +479,13 @@ impl eframe::App for QuackApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let start = Instant::now();
+        let due = self.release_asked.is_none_or(|at| at.elapsed() >= qk_core::release::LOOK_IN);
+        if !self.config.release_notice {
+            self.release_asked = None;
+        } else if due && self.picker.is_none() {
+            self.release_asked = Some(start);
+            self.service.ask_release();
+        }
         self.frame(ui);
         self.draw_windows(ui.ctx());
         self.sync_dir_sizes();

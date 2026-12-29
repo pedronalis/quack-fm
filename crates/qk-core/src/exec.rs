@@ -17,6 +17,9 @@ pub struct UserAction {
     pub command: String,
     #[serde(default)]
     pub kinds: ActionKinds,
+    /// The chord that runs it on the selection, as `KeyBinding::format` writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
 }
 
 /// What an action is offered for.
@@ -238,6 +241,7 @@ mod tests {
             name = "Convert to JPG"
             command = "magick %f %n.jpg"
             kinds = "images"
+            shortcut = "Ctrl+Alt+J"
             [[actions]]
             name = 3
             [[actions]]
@@ -248,6 +252,9 @@ mod tests {
         assert_eq!(holder.actions.len(), 2);
         assert_eq!(holder.actions[0].kinds, ActionKinds::Images);
         assert_eq!(holder.actions[1].kinds, ActionKinds::All);
+        assert_eq!(holder.actions[0].shortcut.as_deref(), Some("Ctrl+Alt+J"));
+        assert_eq!(holder.actions[1].shortcut, None);
+        assert!(!toml::to_string(&holder.actions[1]).unwrap().contains("shortcut"));
     }
 
     #[test]

@@ -27,4 +27,5 @@ bzip2 = "0.6"
 tempfile = "3"
 roxmltree = "0.21"
 url = "2"
+qrcodegen = "1.8"
 walkdir.workspace = true

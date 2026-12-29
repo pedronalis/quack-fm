@@ -144,6 +144,7 @@ pub(super) struct Window {
     pub(super) pages: Option<PagesDialog>,
     pub(super) compress_dialog: Option<CompressDialog>,
     pub(super) archive_password: Option<ArchivePasswordDialog>,
+    pub(super) phone: Option<PhoneDialog>,
     pub(super) visible_sizes: Vec<PathBuf>,
     pub(super) new_tag: Option<(TagEditor, Vec<PathBuf>)>,
     pub(super) app_picker: Option<(u64, qk_ui::app_picker::AppPicker, Vec<PathBuf>)>,
@@ -258,6 +259,7 @@ impl Window {
             || self.compress_dialog.is_some()
             || self.archive_password.is_some()
             || self.pages.is_some()
+            || self.phone.as_ref().is_some_and(|phone| phone.offer.is_some())
     }
 
     pub(super) fn new(viewport: egui::ViewportId, size: egui::Vec2, tabs: Vec<Tab>, chrome: ChromeState, ctx: &egui::Context) -> Self {
@@ -287,6 +289,7 @@ impl Window {
             pages: None,
             compress_dialog: None,
             archive_password: None,
+            phone: None,
             visible_sizes: Vec::new(),
             new_tag: None,
             app_picker: None,
@@ -643,6 +646,26 @@ impl Tab {
     }
 }
 
+/// What was cut here and not pasted yet, drawn faded.
+pub(super) struct PendingCut {
+    pub paths: std::sync::Arc<std::collections::HashSet<PathBuf>>,
+    /// Selection events counted when it was cut.
+    pub events: u64,
+    /// The clipboard showed it once: when it no longer does, something else
+    /// was copied.
+    pub seen: bool,
+}
+
+impl PendingCut {
+    /// Whether the clipboard still holds it, `is_cut` being what the last of
+    /// `events` selection events said. The first one after the cut may still
+    /// be about what was there before.
+    pub fn holds(&mut self, is_cut: bool, events: u64) -> bool {
+        self.seen |= is_cut;
+        is_cut || !(self.seen || events.wrapping_sub(self.events) > 1)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct OpsState {
     /// Queued and running operations, in the order they run.
@@ -781,6 +804,14 @@ pub(super) struct PagesDialog {
 }
 
 /// "Compress as…" dialog state; wipes password bytes on drop.
+/// A file on its way to a phone. Dropping it ends the offer.
+pub(super) struct PhoneDialog {
+    pub(super) id: u64,
+    /// `None` until the service has it ready, and nothing shows before that.
+    pub(super) offer: Option<Box<(qk_core::phone::Offer, Entry)>>,
+    pub(super) sent: bool,
+}
+
 pub(super) struct CompressDialog {
     pub(super) sources: Vec<PathBuf>,
     pub(super) dest_dir: PathBuf,

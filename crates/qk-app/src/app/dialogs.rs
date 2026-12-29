@@ -455,6 +455,22 @@ impl QuackApp {
         }
     }
 
+    /// The dialog that waits for `id`, in whichever window it is.
+    pub(super) fn phone(&mut self, id: u64) -> Option<&mut PhoneDialog> {
+        std::iter::once(&mut self.w).chain(&mut self.windows).filter_map(|w| w.phone.as_mut()).find(|phone| phone.id == id)
+    }
+
+    pub(super) fn phone_dialog(&mut self, ctx: &egui::Context, palette: &Palette) {
+        if self.ops.dialog.is_some() {
+            return;
+        }
+        let Some(PhoneDialog { offer: Some(ready), sent, .. }) = &self.w.phone else { return };
+        let (offer, entry) = &**ready;
+        if ops_ui::phone_dialog(ctx, palette, &mut self.thumbs, &offer.code, entry, *sent) {
+            self.w.phone = None;
+        }
+    }
+
     pub(super) fn archive_dialogs(&mut self, ctx: &egui::Context, palette: &Palette) {
         if let Some(dialog) = self.w.compress_dialog.as_mut().filter(|_| self.ops.dialog.is_none()) {
             match ops_ui::compress_dialog(

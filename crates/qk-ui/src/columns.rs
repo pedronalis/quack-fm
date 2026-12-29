@@ -9,6 +9,8 @@ use egui::{
     Align, Align2, CornerRadius, CursorIcon, Id, Layout, Rect, Sense, Ui, Vec2, pos2, vec2,
 };
 
+use qk_core::date_labels::DisplayDay;
+use qk_core::group::GroupBy;
 use qk_core::Entry;
 
 use crate::art;
@@ -38,6 +40,8 @@ pub enum ColumnLoad {
     Denied { owner: Option<String> },
 }
 
+pub type Grouping = (GroupBy, Option<DisplayDay>);
+
 pub struct Column {
     pub dir: PathBuf,
     pub gen: u64,
@@ -51,6 +55,10 @@ pub struct Column {
     pub stale: bool,
     /// That listing was sent and has not arrived.
     pub refreshing: bool,
+    /// How its rows are gathered, and on which day if by date.
+    pub grouping: Grouping,
+    /// The same for the listing asked last.
+    pub asked: Grouping,
     /// The folder changed again after its listing may have read it.
     again: bool,
     /// Names this column from its opening on (a reload changes `gen`, not
@@ -61,7 +69,7 @@ pub struct Column {
 impl Column {
     pub fn new(dir: PathBuf) -> Self {
         let gen = allocate_gen();
-        Self { dir, gen, load: ColumnLoad::Pending, selected: None, want: None, width: None, stale: false, refreshing: false, again: false, born: gen }
+        Self { dir, gen, load: ColumnLoad::Pending, selected: None, want: None, width: None, stale: false, refreshing: false, again: false, born: gen, grouping: Default::default(), asked: Default::default() }
     }
 
     /// Stores a finished listing and resolves the pending selection.
@@ -75,6 +83,7 @@ impl Column {
         // A file removed from under the cursor leaves it on its neighbour.
         self.selected = self.selected.and_then(|i| entries.len().checked_sub(1).map(|last| i.min(last)));
         self.load = ColumnLoad::Ready(entries);
+        self.grouping = self.asked;
     }
 
     /// Lists the folder again because it changed on disk: the rows stay on
@@ -679,13 +688,13 @@ fn column_ui(
             let scope = ui.scope_id();
             let mut scroll = egui::ScrollArea::vertical().id_salt(scope.with(("quack-column", column.born))).auto_shrink([false, false]);
             let follow_id = scope.with(("quack-follow-column", &column.dir));
-            let rows = crate::follow::Rows { top: 0.0, row_h: palette.m.column_item_h, view_h: ui.available_height() };
+            let rows = crate::follow::Rows { row_h: palette.m.column_item_h, view_h: ui.available_height() };
             if let Some(row) = crate::views::edit_target(edit.as_deref_mut(), &entries) {
                 let offset = row as f32 * palette.m.column_item_h - ui.available_height() * 0.4;
                 scroll = scroll.vertical_scroll_offset(offset.max(0.0));
             } else if let Some(offset) = scroll_to {
                 scroll = scroll.vertical_scroll_offset(offset);
-            } else if let Some(offset) = crate::follow::offset(ui, follow_id, selected, rows) {
+            } else if let Some(offset) = crate::follow::offset(ui, follow_id, selected.map(|index| index as f32 * palette.m.column_item_h), rows) {
                 scroll = scroll.vertical_scroll_offset(offset);
             }
             // Only the focused column's marks travel together.
@@ -772,10 +781,12 @@ fn row(
     let s = palette.m.item;
     let icon_side = (18.0 * s).min((palette.m.column_item_h - 6.0).max(12.0));
     let art_rect = Rect::from_center_size(pos2(rect.left() + 8.0 + icon_side * 0.5, rect.center().y), Vec2::splat(icon_side));
-    art::paint_entry(painter, art_rect, entry);
-    if entry.link_target.is_some() {
-        deco::link_badge(painter, palette, art_rect);
-    }
+    drag.faint(ui, |ui| {
+        art::paint_entry(ui.painter(), art_rect, entry);
+        if entry.link_target.is_some() {
+            deco::link_badge(ui.painter(), palette, art_rect);
+        }
+    });
 
     let text_color = deco::row_text(palette, selected);
     let text_x = art_rect.right() + 8.0;
@@ -808,7 +819,8 @@ fn row(
         }
         None => {
             let font = if selected { palette.medium_font(13.0) } else { palette.text_font(13.0) };
-            (_, name_truncated) = deco::label_middle_in(ui, name_rect, &entry.display_name(), font, text_color);
+            (_, name_truncated) =
+                drag.faint(ui, |ui| deco::label_middle_in(ui, name_rect, &entry.display_name(), font, text_color));
         }
     }
 

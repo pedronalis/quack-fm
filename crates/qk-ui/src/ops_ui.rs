@@ -595,6 +595,77 @@ pub fn confirm_dialog(ctx: &egui::Context, palette: &Palette, title: &str, actio
     answer
 }
 
+/// The code a phone reads to get `entry`. `true` when it is over.
+pub fn phone_dialog(
+    ctx: &egui::Context,
+    palette: &Palette,
+    thumbs: &mut crate::thumbs::ThumbCache,
+    code: &qk_core::phone::QrCode,
+    entry: &qk_core::Entry,
+    sent: bool,
+) -> bool {
+    const CARD: f32 = 234.0;
+    // What is not the code grows with the text.
+    let k = palette.text_scale.max(1.0);
+    let size = vec2(332.0 * k, CARD + 138.0 * k);
+    let below = CARD + 36.0 * k;
+    let (escape, enter) = deco::modal_keys(ctx, "phone");
+    let mut over = escape || (enter && sent);
+    deco::modal_scrim(ctx, palette, egui::Id::unique("quack-phone-scrim"));
+    Window::new("phone")
+        .order(egui::Order::Foreground)
+        .title_bar(false)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(size)
+        .frame(deco::panel_frame(palette).inner_margin(24))
+        .show(ctx, |ui| {
+            let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let row = |y: f32, height: f32| Rect::from_center_size(pos2(area.center().x, area.top() + y), vec2(size.x, height * k));
+            deco::label_in(ui, row(7.0 * k, 24.0), tr!("Send to phone", "Enviar para o celular"), palette.medium_font(16.0), palette.text);
+            qr_code(ui, Rect::from_center_size(row(below - CARD * 0.5, 0.0).center(), Vec2::splat(CARD)), code);
+            let hint = if sent { tr!("Sent", "Enviado") } else { tr!("Point the phone's camera, on the same network.", "Aponte a câmera do celular na mesma rede.") };
+            deco::label_center(ui, row(below + 29.0 * k, 20.0), hint, palette.text_font(12.5), if sent { palette.text } else { palette.text_secondary });
+            ui.painter().hline(area.x_range(), area.top() + below + 52.0 * k, (palette.m.rule, palette.separator));
+
+            let label = if sent { tr!("Done", "Concluir") } else { tr!("Cancel", "Cancelar") };
+            let text_w = deco::line(ui, label, palette.medium_font(13.0), palette.text, 200.0).size().x;
+            let foot = Rect::from_min_size(pos2(area.left(), area.top() + below + 70.0 * k), vec2(size.x, 30.0 * k));
+            let button = foot.with_min_x(foot.right() - text_w - 30.0);
+            over |= deco::wide_button(ui, palette, button, "phone-over", label, "", sent).clicked();
+
+            let art = Rect::from_center_size(pos2(foot.left() + 12.0, foot.center().y), vec2(24.0, 30.0));
+            if !crate::thumbs::paint(ui, palette, thumbs, entry, art, true) {
+                crate::art::paint_entry(ui.painter(), Rect::from_center_size(art.center(), Vec2::splat(24.0)), entry);
+            }
+            let line = |y: f32| Rect::from_min_max(pos2(art.right() + 10.0, foot.top() + (y - 9.0) * k), pos2(button.left() - 12.0, foot.top() + (y + 9.0) * k));
+            deco::label_in(ui, line(8.0), &entry.name.to_string_lossy(), palette.text_font(12.5), palette.text);
+            deco::label_in(ui, line(24.0), &format_size(entry.size.unwrap_or_default()), palette.text_font(11.0), palette.text_tertiary);
+        });
+    over
+}
+
+/// Dark on light in both themes, as cameras read it, with every module in whole pixels.
+fn qr_code(ui: &Ui, card: Rect, code: &qk_core::phone::QrCode) {
+    ui.interact(card, ui.scope_id().with("qr"), egui::Sense::hover())
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "QR code"));
+    let painter = ui.painter();
+    painter.rect_filled(card, CornerRadius::same(12), egui::Color32::from_rgb(0xf4, 0xf3, 0xef));
+    let pixel = ui.ctx().pixels_per_point();
+    let module = (210.0 * pixel / code.size() as f32).floor().max(1.0) / pixel;
+    let side = module * code.size() as f32;
+    let corner = ((card.center() - Vec2::splat(side * 0.5)) * pixel).round() / pixel;
+    let mut mesh = egui::Mesh::default();
+    for y in 0..code.size() {
+        for x in (0..code.size()).filter(|&x| code.get_module(x, y)) {
+            let at = corner + vec2(x as f32, y as f32) * module;
+            mesh.add_colored_rect(Rect::from_min_size(at, Vec2::splat(module)), egui::Color32::from_rgb(0x12, 0x12, 0x12));
+        }
+    }
+    painter.add(mesh);
+}
+
 /// Format, level and optional password dialog for `Compress as…`.
 #[allow(clippy::too_many_arguments)]
 pub fn compress_dialog(

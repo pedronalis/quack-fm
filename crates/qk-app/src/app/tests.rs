@@ -453,3 +453,38 @@ mod letter_tests {
         assert_eq!(after(looping.clone(), true), looping);
     }
 }
+
+/// A chord leaves the frame's events when it is taken, tells a held key from a
+/// press, and wants its modifiers exactly.
+#[test]
+fn a_chord_is_taken_once_and_only_with_its_own_modifiers() {
+    use super::input::take_chord;
+    let key = |modifiers, pressed| egui::Event::Key { key: egui::Key::J, physical_key: None, pressed, repeat: false, modifiers };
+    let (ctrl_alt, ctrl) = (egui::Modifiers::CTRL | egui::Modifiers::ALT, egui::Modifiers::CTRL);
+    let chord = qk_core::keybindings::parse("Ctrl+Alt+J").unwrap();
+    let ctx = egui::Context::default();
+    // egui marks a second press without a release between them as a repeat.
+    let events = vec![key(ctrl, true), key(ctrl, false), key(ctrl_alt, true), key(ctrl_alt, true)];
+    let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+        assert_eq!(take_chord(ui.ctx(), &chord, egui::Key::J), Some(false));
+        assert_eq!(take_chord(ui.ctx(), &chord, egui::Key::J), Some(true));
+        assert_eq!(take_chord(ui.ctx(), &chord, egui::Key::J), None);
+        assert_eq!(ui.ctx().input(|i| i.events.len()), 2, "Ctrl+J is another chord");
+    });
+    out.textures_delta.clear();
+}
+
+/// A cut is over when the clipboard stops showing it, not while the
+/// compositor still reports what was there before.
+#[test]
+fn a_cut_lasts_until_something_else_is_copied() {
+    use super::state::PendingCut;
+    let cut = || PendingCut { paths: Default::default(), events: 7, seen: false };
+    let mut pending = cut();
+    assert!(pending.holds(false, 7) && pending.holds(false, 8), "not announced yet");
+    assert!(pending.holds(true, 8));
+    assert!(!pending.holds(false, 9), "another program copied");
+    assert!(!cut().holds(false, 9), "replaced before a frame saw it");
+    let marks = |cut| crate::clipboard::path_items(&["/a".into()], cut).iter().any(|(mime, _)| mime == crate::clipboard::CUT_MARK);
+    assert!(marks(true) && !marks(false));
+}

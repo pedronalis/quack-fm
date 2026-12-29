@@ -24,7 +24,7 @@ curl -fsSL https://raw.githubusercontent.com/pedronalis/quack-fm/main/install.sh
 
 <p align="center"><img alt="Quack na vista de colunas: a barra lateral, três colunas de pastas e uma pintura na prévia à direita" src="site/assets/pt/columns.webp" width="900"></p>
 
-É um binário só, de uns 28 MB, feito em Rust com egui. GPL-3.0-or-later, sem anúncio, sem telemetria, e o app nunca acessa a internet sozinho.
+É um binário só, de uns 28 MB, feito em Rust com egui. GPL-3.0-or-later, sem anúncio e sem telemetria. O app só acessa a internet sozinho se você ligar o aviso de versão nova.
 
 > [!WARNING]
 > O Quack é beta, e ele move, renomeia e apaga arquivo de verdade. Tenha backup. O Ctrl+Z desfaz mover, copiar, renomear e mandar para a lixeira. Ele não traz de volta um arquivo que você substituiu ou apagou de vez.
@@ -67,6 +67,8 @@ Vídeo em H.264 pede mais um pacote na maioria das distribuições:
 De `Ctrl+1` a `Ctrl+4` você troca entre colunas, lista, ícones e galeria. O painel da direita mostra a prévia e os detalhes do que está selecionado, e `Alt+P` esconde o painel. `Ctrl+T` abre uma aba e `F3` põe duas pastas lado a lado, com um comando que compara as duas.
 
 <p align="center"><img alt="Vista de galeria: uma pintura grande em cima e uma faixa de miniaturas embaixo" src="site/assets/pt/gallery.webp" width="900"></p>
+
+Dá para agrupar a lista e os ícones por tipo ou por data, e cada pasta lembra a sua escolha. Na vista de ícones, a pasta com fotos mostra duas delas na capa.
 
 Tem tema escuro e claro. Nas configurações dá para mudar tamanho do texto, densidade, escala da interface até 200% e alto contraste.
 
@@ -120,10 +122,10 @@ Com o botão direito em um ou mais arquivos:
 | Imagens | Converter para JPEG, PNG, WebP, AVIF ou PDF, comprimir, otimizar sem perda, ampliar, remover o fundo, remover os metadados, copiar o texto que está na imagem |
 | Vídeo e áudio | Converter para MP4, GIF, MP3, FLAC ou OGG, comprimir, normalizar o volume, criar um proxy de 720p para editar |
 | PDF | Juntar, extrair páginas, comprimir, transformar as páginas em PNG ou CBZ, copiar o texto de um escaneado |
-| Qualquer arquivo | Compactar e extrair, com senha se quiser. Com vários selecionados, `F2` renomeia em lote |
+| Qualquer arquivo | Enviar para o celular: você aponta a câmera para o código na tela e ele baixa o arquivo pela mesma rede. Compactar e extrair, com senha se quiser. Com vários selecionados, `F2` renomeia em lote |
 | Pastas | Procurar duplicados |
 
-Dá para criar as suas em Configurações, na página Ações. Esta salva o áudio de um vídeo ao lado dele:
+Dá para criar as suas em Configurações, na página Ações, e dar um atalho para cada uma. Esta salva o áudio de um vídeo ao lado dele:
 
 ```
 ffmpeg -i %f -vn %n.mp3
@@ -221,7 +223,11 @@ O Quack chama estes programas quando estão instalados. Se um deles falta, só p
 - A interface só existe em inglês e português.
 - Não testei com leitor de tela.
 - Não tem modo administrador, então arquivo que pede root fica só para leitura.
-- O Quack não avisa quando sai versão nova.
+- O envio para o celular passa pela sua rede local sem criptografia. Não use em rede que você divide com desconhecidos.
+
+## Versão nova
+
+O Quack não se atualiza sozinho. Em Configurações, na página Sobre, dá para ligar um aviso: uma vez por dia ele pergunta ao GitHub o número da última versão e mostra no rodapé da janela. Vem desligado.
 
 ## Onde fica cada coisa
 

@@ -67,6 +67,68 @@
       </div>
     </div>
 
+    <section>
+      <h2>100 mil arquivos numa pasta</h2>
+      <p>O Flea fica pronto primeiro e gasta menos memória.</p>
+      <table>
+        <thead>
+          <tr><th scope="col">Gerenciador</th><th scope="col" class="ready">Pronto</th><th scope="col">Primeira janela</th><th scope="col">Memória</th><th scope="col">Processador</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Flea <span>0.6.1</span></th>
+            <td class="ready"><div class="bar" style="--at:0.0052">0,14 s</div></td>
+            <td>0,06 s</td>
+            <td>82 MiB</td>
+            <td>0,27 s</td>
+          </tr>
+          <tr>
+            <th scope="row">Strata <span>1.5.1</span></th>
+            <td class="ready"><div class="bar" style="--at:0.0149">0,39 s</div></td>
+            <td>0,14 s</td>
+            <td>224 MiB</td>
+            <td>0,52 s</td>
+          </tr>
+          <tr class="own">
+            <th scope="row">Quack <span>0.1.2</span></th>
+            <td class="ready"><div class="bar" style="--at:0.0154">0,40 s</div></td>
+            <td>0,04 s</td>
+            <td>111 MiB</td>
+            <td>0,44 s</td>
+          </tr>
+          <tr>
+            <th scope="row">Dolphin <span>26.12</span></th>
+            <td class="ready"><div class="bar" style="--at:0.0707">1,85 s</div></td>
+            <td>0,15 s</td>
+            <td>226 MiB</td>
+            <td>3,20 s</td>
+          </tr>
+          <tr>
+            <th scope="row">Nautilus <span>51.2</span></th>
+            <td class="ready"><div class="bar" style="--at:0.1009">2,64 s</div></td>
+            <td>0,31 s</td>
+            <td>301 MiB</td>
+            <td>3,50 s</td>
+          </tr>
+          <tr>
+            <th scope="row">Thunar <span>4.20.11</span></th>
+            <td class="ready"><div class="bar" style="--at:0.3262">8,53 s</div></td>
+            <td>0,26 s</td>
+            <td>391 MiB</td>
+            <td>9,19 s</td>
+          </tr>
+          <tr>
+            <th scope="row">PCManFM <span>1.4.0</span></th>
+            <td class="ready"><div class="bar" style="--at:1.0000">26,2 s</div></td>
+            <td>0,14 s</td>
+            <td>148 MiB</td>
+            <td>51,6 s</td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="method">Mediana de três aberturas num i9-10900K com a placa Intel UHD 630. <a href="https://github.com/pedronalis/quack-fm/blob/main/scripts/bench-folder.py">Método e script</a></p>
+    </section>
+
     <section class="pair">
       <div>
         <h2>O que o Quack não vai ter</h2>
@@ -75,7 +137,7 @@
           <div><dt>Plugins</dt><dd>As ações próprias já rodam o seu comando nos arquivos selecionados.</dd></div>
           <div><dt>Limpeza do sistema</dt><dd>Só esvazia a lixeira.</dd></div>
           <div><dt>Mais idiomas</dt><dd>Inglês e português, porque cada tela precisa ser conferida em cada um.</dd></div>
-          <div><dt>Anúncio e telemetria</dt><dd>O app nunca acessa a internet sozinho.</dd></div>
+          <div><dt>Anúncio e telemetria</dt><dd>Não tem. O app só acessa a internet sozinho se você ligar o aviso de versão nova.</dd></div>
         </dl>
       </div>
       <div>

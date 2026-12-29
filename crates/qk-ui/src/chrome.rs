@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use egui::{CornerRadius, CursorIcon, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
+use qk_core::group::GroupBy;
 use qk_core::{SortKey, SortOrder};
 
 use crate::deco;
@@ -43,6 +44,8 @@ pub struct ChromeState {
     pub maximized: bool,
     pub sort: SortKey,
     pub order: SortOrder,
+    /// See [`menu::MenuContext::group`].
+    pub group: Option<GroupBy>,
     pub search: String,
     /// Set by the app to grab focus once (Ctrl+F).
     pub search_focus: bool,
@@ -73,6 +76,7 @@ impl ChromeState {
             maximized: false,
             sort: SortKey::Name,
             order: SortOrder::Ascending,
+            group: None,
             search: String::new(),
             search_focus: false,
             has_selection: false,
@@ -162,7 +166,7 @@ pub fn top_bar(ui: &mut Ui, palette: &Palette, state: &mut ChromeState) -> Vec<C
     let sort_open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&sort_response));
     sort_control(ui, &painter, palette, sort_rect, sort_response.hovered() || sort_open, state);
     egui::Popup::menu(&sort_response).width(palette.m.menu_w).show(|ui| {
-        if let Some(action) = menu::sort_menu(ui, palette, state.sort, state.order) {
+        if let Some(action) = menu::sort_menu(ui, palette, (state.sort, state.order, state.group)) {
             actions.push(ChromeAction::Menu(action));
         }
     });
@@ -189,6 +193,7 @@ pub fn top_bar(ui: &mut Ui, palette: &Palette, state: &mut ChromeState) -> Vec<C
         let cx = menu::MenuContext {
             sort: state.sort,
             order: state.order,
+            group: state.group,
             view: state.view,
             show_hidden: state.show_hidden,
             can_paste: state.can_paste,

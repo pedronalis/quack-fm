@@ -8,7 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use egui::{Color32, Id, Painter, Rect, TextureHandle, Vec2, pos2};
+use egui::epaint::RectShape;
+use egui::{Color32, CornerRadius, Id, Painter, Rect, Stroke, StrokeKind, TextureHandle, TextureId, Vec2, pos2, vec2};
 
 use qk_core::{Entry, EntryKind, Place, PlaceIcon};
 
@@ -28,6 +29,9 @@ pub enum Folder {
     Pictures,
     Music,
     Videos,
+    /// The two layers of a plain folder that photos stick out of.
+    BehindPhotos,
+    OverPhotos,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -48,6 +52,8 @@ impl Art {
             Art::Folder(Folder::Pictures) => "folder-pictures",
             Art::Folder(Folder::Music) => "folder-music",
             Art::Folder(Folder::Videos) => "folder-videos",
+            Art::Folder(Folder::BehindPhotos) => "folder-photos-back",
+            Art::Folder(Folder::OverPhotos) => "folder-photos-front",
             Art::File(Icon::Code) => "type-code",
             Art::File(icon) => icon.name(),
         }
@@ -82,6 +88,8 @@ art_assets! {
     "folder-16",
     "folder-desktop",
     "folder-documents",
+    "folder-photos-back",
+    "folder-photos-front",
     "folder-downloads",
     "folder-home",
     "folder-music",
@@ -272,6 +280,40 @@ pub fn paint(painter: &Painter, rect: Rect, art: Art) {
     let square = Rect::from_min_size(min, Vec2::splat(px as f32 / ppp));
     let Some(texture) = texture(painter.ctx(), art, side < SMALL, px) else { return };
     painter.image(texture.id(), square, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+}
+
+/// Paints a plain folder with one or two photos sticking out of it: textures
+/// and their sizes, the first one in front.
+pub fn paint_folder_with(painter: &Painter, rect: Rect, photos: [Option<(TextureId, Vec2)>; 2]) {
+    let square = Rect::from_center_size(rect.center(), Vec2::splat(rect.width().min(rect.height())));
+    // The art's own 64-unit grid.
+    let unit = square.width() / 64.0;
+    let place = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(square.min + vec2(x, y) * unit, vec2(w, h) * unit);
+    let photo = |(texture, size): (TextureId, Vec2), area: Rect, degrees: f32| {
+        let (angle, pivot) = (degrees.to_radians(), area.center_bottom());
+        let radius = CornerRadius::same((1.6 * unit).round() as u8);
+        let shadow = Rect::from_min_max(area.min - vec2(0.6, 0.4) * unit, area.max + vec2(0.6, 1.0) * unit);
+        painter.add(RectShape::filled(shadow, CornerRadius::same((2.1 * unit).round() as u8), Color32::from_black_alpha(56)).with_angle_and_pivot(angle, pivot));
+        // Covers the area: what does not fit is cut evenly from both sides.
+        let kept = area.size() / size / (area.size() / size).max_elem();
+        let uv = Rect::from_center_size(pos2(0.5, 0.5), kept);
+        painter.add(RectShape::filled(area, radius, Color32::WHITE).with_texture(texture, uv).with_angle_and_pivot(angle, pivot));
+        let edge = Stroke::new(0.4 * unit, Color32::from_white_alpha(71));
+        painter.add(RectShape::stroke(area, radius, edge, StrokeKind::Inside).with_angle_and_pivot(angle, pivot));
+    };
+    paint(painter, square, Art::Folder(Folder::BehindPhotos));
+    match photos {
+        [Some(front), Some(back)] => {
+            photo(back, place(27.0, 6.0, 28.0, 36.0), 5.0);
+            photo(front, place(8.5, 14.0, 31.0, 32.0), -2.0);
+        }
+        [one, other] => {
+            if let Some(only) = one.or(other) {
+                photo(only, place(9.0, 14.0, 46.0, 30.0), 0.0);
+            }
+        }
+    }
+    paint(painter, square, Art::Folder(Folder::OverPhotos));
 }
 
 /// Paints an entry's art (see [`for_entry`]).

@@ -96,6 +96,7 @@ pub enum Icon {
     Redo,
     Convert,
     Wand,
+    Phone,
     // File types, one per kind of file (`assets/icons/type-*.svg`).
     TypeGeneric,
     TypeImage,
@@ -260,6 +261,7 @@ icon_assets! {
     Redo => "redo",
     Convert => "convert",
     Wand => "wand",
+    Phone => "phone",
     TypeGeneric => "type-generic",
     TypeImage => "type-image",
     TypeVector => "type-vector",

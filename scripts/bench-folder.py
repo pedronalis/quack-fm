@@ -18,6 +18,10 @@ docs/benchmarks.md:
 Unlike Flea's, this one keeps the folder in the disk cache, since emptying it needs root.
 Without --gpu everything is drawn by the CPU, which costs time and memory.
 Needs sway and dbus-daemon.
+
+The table on the site is from 29 December 2026, each program in the view it opens with:
+Quack 0.1.2, Flea 0.6.1, Strata 1.5.1, Nautilus 51.2, Dolphin 26.12, Thunar 4.20.11 and
+PCManFM 1.4.0. Three runs each, with --gpu.
 """
 
 import argparse

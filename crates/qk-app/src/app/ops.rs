@@ -163,7 +163,21 @@ impl QuackApp {
         self.clipboard_cut = cut;
         self.clipboard_count = paths.len();
         self.clipboard_gen = self.wayland.as_ref().map(|w| w.clipboard_gen());
+        self.cut = cut.then(|| PendingCut {
+            paths: std::sync::Arc::new(paths.iter().cloned().collect()),
+            events: self.clipboard_gen.unwrap_or_default(),
+            seen: false,
+        });
         self.service.clipboard_write(paths, cut);
+    }
+
+    /// Gives up a cut: the files stay where they are and nothing pastes.
+    pub(super) fn cancel_cut(&mut self) {
+        if self.cut.take().is_some() {
+            self.clipboard_count = 0;
+            self.w.message = None;
+            self.service.clipboard_write_text(String::new());
+        }
     }
 
     pub(super) fn copy_selection(&mut self, cut: bool) {
@@ -473,6 +487,13 @@ impl QuackApp {
                 }
             }
             MenuAction::Run(action) => self.run_quick_action(action, path.as_deref()),
+            MenuAction::SendToPhone => {
+                if let Some(path) = path {
+                    self.next_phone += 1;
+                    self.w.phone = Some(PhoneDialog { id: self.next_phone, offer: None, sent: false });
+                    self.service.send_to_phone(self.next_phone, path);
+                }
+            }
             MenuAction::ExtractPages => {
                 if let Some(pdf) = path {
                     self.w.pages = Some(PagesDialog { pdf, text: "1-3, 7".into(), fresh: true });
@@ -504,6 +525,7 @@ impl QuackApp {
                 let (_, key, _) = self.view_for(&focus);
                 self.set_sort(key, order);
             }
+            MenuAction::GroupBy(group) => self.set_group(group),
             MenuAction::ToggleSplit => self.toggle_split(),
             MenuAction::ComparePanes => self.open_compare(ctx),
             MenuAction::FindDupes => self.open_dupes(path, ctx),

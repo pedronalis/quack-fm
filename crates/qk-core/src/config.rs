@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::group::GroupBy;
 use crate::places::{config_file, home};
 use crate::sort::{SortKey, SortOrder};
 use crate::favorites::Favorite;
@@ -141,6 +142,8 @@ pub struct FolderView {
     pub sort: Option<SortKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<SortOrder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<GroupBy>,
 }
 
 /// Folders remembered at most; the oldest choice goes first.
@@ -237,6 +240,8 @@ pub struct Config {
     pub reduce_motion: bool,
     /// Outline the item the keyboard is on, always.
     pub focus_ring: bool,
+    /// Ask GitHub once a day for a newer version. Off, nothing goes online.
+    pub release_notice: bool,
     pub first_column: FirstColumn,
     /// Most columns side by side, 2 to 4.
     pub columns_on_screen: u8,
@@ -350,6 +355,7 @@ impl Config {
             high_contrast: false,
             reduce_motion: false,
             focus_ring: false,
+            release_notice: false,
             first_column: FirstColumn::Place,
             columns_on_screen: 3,
             column_min_w: DEFAULT_COLUMN_MIN_W,
@@ -661,14 +667,31 @@ impl Config {
         (view, sort)
     }
 
+    /// How `dir` was left gathered, itself or its nearest ancestor that chose.
+    pub fn folder_group(&self, dir: &std::path::Path) -> GroupBy {
+        let chosen = |dir: &std::path::Path| self.folder_views.iter().find(|v| v.path == dir)?.group;
+        dir.ancestors().find_map(chosen).unwrap_or_default()
+    }
+
+    pub fn remember_folder_group(&mut self, dir: &std::path::Path, group: GroupBy) {
+        self.choose_for(dir, |entry| entry.group = Some(group));
+    }
+
     /// Remembers what changed in `dir` (the parts given), as the newest choice.
     pub fn remember_folder_view(&mut self, dir: &std::path::Path, view: Option<ViewKind>, sort: Option<(SortKey, SortOrder)>) {
+        self.choose_for(dir, |entry| {
+            entry.view = view.or(entry.view);
+            if let Some((key, order)) = sort {
+                (entry.sort, entry.order) = (Some(key), Some(order));
+            }
+        });
+    }
+
+    fn choose_for(&mut self, dir: &std::path::Path, change: impl FnOnce(&mut FolderView)) {
         let at = self.folder_views.iter().position(|v| v.path == dir);
-        let mut entry = at.map(|i| self.folder_views.remove(i)).unwrap_or(FolderView { path: dir.to_path_buf(), view: None, sort: None, order: None });
-        entry.view = view.or(entry.view);
-        if let Some((key, order)) = sort {
-            (entry.sort, entry.order) = (Some(key), Some(order));
-        }
+        let new = || FolderView { path: dir.to_path_buf(), view: None, sort: None, order: None, group: None };
+        let mut entry = at.map_or_else(new, |i| self.folder_views.remove(i));
+        change(&mut entry);
         self.folder_views.push(entry);
         let excess = self.folder_views.len().saturating_sub(MAX_FOLDER_VIEWS);
         self.folder_views.drain(..excess);
@@ -788,6 +811,15 @@ mod tests {
         // An old file has none; resetting the preferences forgets them.
         assert!(parse("show_hidden = true\n").unwrap().folder_views.is_empty());
         assert!(read.reset_preferences().folder_views.is_empty());
+
+        // The gathering follows the same rule, and a saved file without it still reads.
+        assert_eq!(cfg.folder_group(Path::new("/f/Fotos")), GroupBy::None);
+        cfg.remember_folder_group(Path::new("/f/Fotos"), GroupBy::Kind);
+        cfg.remember_folder_group(Path::new("/f/Fotos/2024"), GroupBy::None);
+        assert_eq!(cfg.folder_group(Path::new("/f/Fotos/2023/x")), GroupBy::Kind);
+        assert_eq!(cfg.folder_group(Path::new("/f/Fotos/2024/raw")), GroupBy::None);
+        assert_eq!(cfg.folder_view(Path::new("/f/Fotos")).0, Some(ViewKind::Gallery), "the view stays");
+        assert_eq!(parse(&toml::to_string(&cfg).unwrap()).unwrap().folder_group(Path::new("/f/Fotos")), GroupBy::Kind);
     }
 
     #[test]

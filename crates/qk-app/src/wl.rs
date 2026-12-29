@@ -208,6 +208,11 @@ impl WlLink {
         (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0)
     }
 
+    /// Whether the selection is a cut made here.
+    pub fn clipboard_is_cut(&self) -> bool {
+        self.hovered.clip.load(Ordering::Relaxed) & 8 != 0
+    }
+
     /// Monotonic counter incremented on every Wayland clipboard selection event.
     pub fn clipboard_gen(&self) -> u64 {
         self.hovered.clip_gen.load(Ordering::Relaxed)
@@ -242,7 +247,8 @@ struct Hover {
     now: std::sync::atomic::AtomicU64,
     root: AtomicU32,
     learned: AtomicU32,
-    /// Bit 0: selection seen, bit 1: Quack owns selection, bit 2: offers file URIs.
+    /// Bit 0: selection seen, bit 1: Quack owns selection, bit 2: offers
+    /// file URIs, bit 3: is a cut from Quack.
     clip: AtomicU32,
     clip_gen: AtomicU64,
 }
@@ -1300,10 +1306,14 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for State {
                     old.proxy.destroy();
                 }
                 let mut has_files = false;
+                let mut cut = 0;
                 if let Some(offer) = id {
                     match s.offers.iter().position(|o| o.proxy == offer) {
                         Some(index) => {
                             let chosen = s.offers.remove(index);
+                            if chosen.mimes.iter().any(|m| m == crate::clipboard::CUT_MARK) {
+                                cut = 8;
+                            }
                             has_files = chosen.mimes.iter().any(|m| m == "text/uri-list" || m == "x-special/gnome-copied-files");
                             s.selection = Some(chosen);
                         }
@@ -1312,7 +1322,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for State {
                 }
                 let own = if s.clip_source.is_some() { 2 } else { 0 };
                 let files = if has_files { 4 } else { 0 };
-                s.hovered.clip.store(1 | own | files, Ordering::Relaxed);
+                s.hovered.clip.store(1 | own | files | cut, Ordering::Relaxed);
                 s.hovered.clip_gen.fetch_add(1, Ordering::Relaxed);
             }
             wl_data_device::Event::Leave => s.leave_incoming(),

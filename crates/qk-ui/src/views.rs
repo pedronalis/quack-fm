@@ -11,6 +11,7 @@ use qk_core::{
 
 use std::collections::{BTreeSet, HashMap};
 use qk_core::date_labels::{DateClock, DisplayDay};
+use crate::sections::Sections;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -139,8 +140,8 @@ pub fn set_date_clock(ctx: &egui::Context, clock: DateClock) {
     ctx.data_mut(|data| data.insert_temp(egui::Id::unique("date-clock"), clock));
 }
 
-fn display_day(ui: &Ui) -> DisplayDay {
-    ui.data(|data| data.get_temp::<DateClock>(egui::Id::unique("date-clock")))
+pub fn display_day(ctx: &egui::Context) -> DisplayDay {
+    ctx.data(|data| data.get_temp::<DateClock>(egui::Id::unique("date-clock")))
         .unwrap_or_default().day(SystemTime::now())
 }
 
@@ -277,7 +278,7 @@ pub fn list_view(
     thumbs: &mut ThumbCache,
     look: &mut ListLook,
 ) -> Option<ViewAction> {
-    let day = display_day(ui);
+    let day = display_day(ui.ctx());
     let sort = (cx.sort, cx.order);
     let mut action = None;
     let full = ui.max_rect();
@@ -372,24 +373,31 @@ pub fn list_view(
     let mut scroll = egui::ScrollArea::vertical().id_salt("quack-list-view").auto_shrink([false, false]);
     let folder = entries.first().and_then(|e| e.path.parent());
     let follow_id = scope.with(("quack-follow-list", folder));
-    let rows = crate::follow::Rows { top: 0.0, row_h: palette.m.row_h, view_h: body.height() };
+    let row_h = palette.m.row_h;
+    let sections = Sections::new(cx.headings(entries, day), entries.len(), 1, row_h, 0.0, LIST_HEAD_H);
     if let Some(index) = edit_target(look.edit.as_deref_mut(), entries) {
-        scroll =
-            scroll.vertical_scroll_offset((index as f32 * palette.m.row_h - body.height() * 0.4).max(0.0));
+        scroll = scroll.vertical_scroll_offset((sections.top_of(index) - body.height() * 0.4).max(0.0));
     } else if let Some(offset) = marquee::take_scroll(ui, band_id) {
         scroll = scroll.vertical_scroll_offset(offset.y);
-    } else if let Some(offset) = crate::follow::offset(ui, follow_id, moved_end(ui, follow_id, selected), rows) {
+    } else if let Some(offset) = crate::follow::offset(
+        ui,
+        follow_id,
+        moved_end(ui, follow_id, selected).map(|index| sections.top_of(index)),
+        crate::follow::Rows { row_h, view_h: body.height() },
+    ) {
         scroll = scroll.vertical_scroll_offset(offset);
     }
-    // Rows touch: show_rows counts their height with this spacing.
-    body_ui.spacing_mut().item_spacing = Vec2::ZERO;
     let tags_column = look.columns.contains(&ListColumn::Tags);
-    let shown = scroll.show_rows(&mut body_ui, palette.m.row_h, entries.len(), |ui, range| {
+    let shown = scroll.show_viewport(&mut body_ui, |ui, viewport| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
-        for index in range {
+        let origin = ui.max_rect().min;
+        ui.set_min_size(vec2(ui.available_width(), sections.height));
+        let area = Rect::from_min_max(pos2(inner.left(), origin.y), pos2(inner.right(), origin.y));
+        sections.paint_headings(ui, palette, area, viewport.min.y, viewport.max.y);
+        for (top, index) in sections.rows(viewport.min.y, viewport.max.y).flat_map(|(top, items)| items.map(move |index| (top, index))) {
             let entry = &entries[index];
-            let (line, row_click) =
-                ui.allocate_exact_size(vec2(ui.available_width(), palette.m.row_h), Sense::click());
+            let line = Rect::from_min_size(pos2(origin.x, origin.y + top), vec2(ui.available_width(), row_h));
+            let row_click = ui.interact(line, scope.with(("quack-list-row", index)), Sense::click());
             let row = Rect::from_min_max(pos2(inner.left(), line.top()), pos2(inner.right(), line.bottom()));
             let (name_cell, column_cells) = cells(row.shrink2(vec2(12.0, 0.0)), palette.text_scale, look);
             // The name carries the file; a drag from the other columns draws
@@ -449,21 +457,23 @@ pub fn list_view(
                 look.visible_dirs.push(entry.path.clone());
             }
             let art = Rect::from_center_size(pos2(name_cell.left() + 14.0 * s, row.center().y), vec2(28.0, 20.0) * s);
-            if entry.kind == EntryKind::Dir
-                || !thumbs::paint(
-                    ui,
-                    palette,
-                    thumbs,
-                    entry,
-                    Rect::from_center_size(art.center(), vec2(26.0, 18.0) * s),
-                    true,
-                )
-            {
-                art::paint_entry(painter, Rect::from_center_size(art.center(), Vec2::splat(20.0 * s)), entry);
-            }
-            if entry.link_target.is_some() {
-                deco::link_badge(painter, palette, Rect::from_center_size(art.center(), Vec2::splat(20.0 * s)));
-            }
+            drag.faint(ui, |ui| {
+                if entry.kind == EntryKind::Dir
+                    || !thumbs::paint(
+                        ui,
+                        palette,
+                        thumbs,
+                        entry,
+                        Rect::from_center_size(art.center(), vec2(26.0, 18.0) * s),
+                        true,
+                    )
+                {
+                    art::paint_entry(ui.painter(), Rect::from_center_size(art.center(), Vec2::splat(20.0 * s)), entry);
+                }
+                if entry.link_target.is_some() {
+                    deco::link_badge(ui.painter(), palette, Rect::from_center_size(art.center(), Vec2::splat(20.0 * s)));
+                }
+            });
             if let Some(symbol) = git_badge {
                 crate::git_badges::paint(painter, palette, pos2(name_cell.right() - 10.0, row.center().y), symbol);
             }
@@ -489,7 +499,7 @@ pub fn list_view(
                     });
                     let pos = pos2(name_rect.left(), name_rect.center().y - galley.size().y * 0.5);
                     let drawn = Rect::from_min_size(pos, galley.size());
-                    painter.galley(pos, galley, palette.text);
+                    drag.faint(ui, |ui| ui.painter().galley(pos, galley, palette.text));
                     if truncated {
                         response.clone().on_hover_text(display_name.as_ref());
                     }
@@ -538,8 +548,9 @@ pub fn list_view(
     });
     crate::follow::store(ui, follow_id, shown.state.clamped_offset().y);
     let view = Viewport { rect: shown.inner_rect, offset: shown.state.clamped_offset() };
-    let (h, count) = (palette.m.row_h, entries.len());
-    let band = marquee::track(ui, palette, band_id, &empty, view, |r| marquee::rows(r, 0.0, h, count));
+    let band = marquee::track(ui, palette, band_id, &empty, view, |r| {
+        sections.rows(r.min.y, r.max.y).flat_map(|(_, items)| items).collect()
+    });
 
     action.or(chosen).or(band_action(band)).or(background)
 }
@@ -565,43 +576,40 @@ pub fn icons_view(
     let inner_w = full.width() - 2.0 * PAD_X;
     let per_row = ((inner_w / palette.m.icon_cell).floor() as usize).max(1);
     let cell_w = inner_w / per_row as f32;
-    let rows = entries.len().div_ceil(per_row);
     let cell_h = icon_cell_h(ui, palette);
+    let today = display_day(ui.ctx());
+    let headings = cx.headings(entries, today);
+    let top = if headings.is_empty() { ICONS_TOP } else { ICONS_HEAD_TOP };
+    let sections = Sections::new(headings, entries.len(), per_row, cell_h, top, ICONS_HEAD_H);
 
     let scope = ui.scope_id();
     let band_id = scope.with("quack-marquee-icons");
     let mut scroll = egui::ScrollArea::vertical().id_salt(scope.with("quack-icons-view")).auto_shrink([false, false]);
     let folder = entries.first().and_then(|e| e.path.parent());
     let follow_id = scope.with(("quack-follow-icons", folder));
-    let follow = moved_end(ui, follow_id, selected).map(|index| index / per_row);
-    let follow_rows = crate::follow::Rows { top: ICONS_TOP, row_h: cell_h, view_h: full.height() };
+    let follow = moved_end(ui, follow_id, selected).map(|index| sections.top_of(index));
+    let follow_rows = crate::follow::Rows { row_h: cell_h, view_h: full.height() };
     if let Some(index) = edit_target(edit.as_deref_mut(), entries) {
-        let offset = ICONS_TOP + (index / per_row) as f32 * cell_h - full.height() * 0.3;
+        let offset = sections.top_of(index) - full.height() * 0.3;
         scroll = scroll.vertical_scroll_offset(offset.max(0.0));
     } else if let Some(offset) = marquee::take_scroll(ui, band_id) {
         scroll = scroll.vertical_scroll_offset(offset.y);
     } else if let Some(offset) = crate::follow::offset(ui, follow_id, follow, follow_rows) {
         scroll = scroll.vertical_scroll_offset(offset);
     }
-    let today = display_day(ui);
     // The space above the first row is part of the content: the rows drawn
     // are worked out with it, so none is left out at the bottom.
     let shown = scroll.show_viewport(ui, |ui, viewport| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let origin = ui.max_rect().min;
-        ui.set_min_size(vec2(ui.available_width(), ICONS_TOP + rows as f32 * cell_h));
-        let first = ((viewport.min.y - ICONS_TOP) / cell_h).floor().max(0.0) as usize;
-        let last = (((viewport.max.y - ICONS_TOP) / cell_h).ceil().max(0.0) as usize).min(rows);
-        for row_index in first..last {
-            let row_rect = Rect::from_min_size(
-                pos2(origin.x, origin.y + ICONS_TOP + row_index as f32 * cell_h),
-                vec2(ui.available_width(), cell_h),
-            );
-            for slot in 0..per_row {
-                let index = row_index * per_row + slot;
-                let Some(entry) = entries.get(index) else { break };
+        ui.set_min_size(vec2(ui.available_width(), sections.height));
+        let area = Rect::from_min_max(pos2(full.left() + PAD_X, origin.y), pos2(full.right() - PAD_X, origin.y));
+        sections.paint_headings(ui, palette, area, viewport.min.y, viewport.max.y);
+        for (row_top, items) in sections.rows(viewport.min.y, viewport.max.y) {
+            for (slot, index) in items.enumerate() {
+                let entry = &entries[index];
                 let cell = Rect::from_min_size(
-                    pos2(full.left() + PAD_X + slot as f32 * cell_w, row_rect.top()),
+                    pos2(full.left() + PAD_X + slot as f32 * cell_w, origin.y + row_top),
                     vec2(cell_w, cell_h),
                 );
                 let editing = edit.as_deref_mut().filter(|e| e.path == entry.path);
@@ -624,23 +632,21 @@ pub fn icons_view(
 
     // A cell's card is what the band has to touch (in content coordinates).
     let view = Viewport { rect: shown.inner_rect, offset: shown.state.clamped_offset() };
-    let count = entries.len();
     let hits = |band: Rect| {
-        let mut items = BTreeSet::new();
-        for row in marquee::rows(band, ICONS_TOP, cell_h, rows) {
-            for slot in 0..per_row {
-                let index = row * per_row + slot;
+        let mut marked = BTreeSet::new();
+        for (row_top, items) in sections.rows(band.min.y, band.max.y) {
+            for (slot, index) in items.enumerate() {
                 let left = full.left() - view.rect.left() + PAD_X + slot as f32 * cell_w;
                 let card = Rect::from_min_max(
-                    pos2(left + 5.0, ICONS_TOP + row as f32 * cell_h),
-                    pos2(left + cell_w - 5.0, ICONS_TOP + (row + 1) as f32 * cell_h - ICONS_ROW_GAP),
+                    pos2(left + 5.0, row_top),
+                    pos2(left + cell_w - 5.0, row_top + cell_h - ICONS_ROW_GAP),
                 );
-                if index < count && card.intersects(band) {
-                    items.insert(index);
+                if card.intersects(band) {
+                    marked.insert(index);
                 }
             }
         }
-        items
+        marked
     };
     let band = marquee::track(ui, palette, band_id, &empty, view, hits);
 
@@ -649,6 +655,11 @@ pub fn icons_view(
 
 /// Space above the first row of icons.
 const ICONS_TOP: f32 = 18.0;
+/// The same when the first row has a heading over it.
+const ICONS_HEAD_TOP: f32 = 9.0;
+/// A group's heading, in the list and among the icons.
+const LIST_HEAD_H: f32 = 32.0;
+const ICONS_HEAD_H: f32 = 24.0;
 /// Side of a file or folder's art in the icon view, at item scale 1.
 const ART_ICON: f32 = 92.0;
 /// Side of the art on the gallery's stage.
@@ -740,12 +751,17 @@ fn icon_cell(
     deco::tag_dots(&painter, palette, pos2(card.right() - 14.0, card.top() + 16.0), &tag_colors);
     // The prototype's 4:3 well, less its margin.
     let art_area = Rect::from_center_size(art_center, vec2((card.width() - 18.0).min(132.0 * s), 96.0 * s));
-    if entry.kind == EntryKind::Dir || !thumbs::paint(ui, palette, thumbs, entry, art_area, false) {
-        art::paint_entry(&painter, Rect::from_center_size(art_center, Vec2::splat(ART_ICON * s)), entry);
-    }
-    if entry.link_target.is_some() {
-        deco::link_badge(&painter, palette, Rect::from_center_size(art_center, Vec2::splat(ART_ICON * s)));
-    }
+    drag.faint(ui, |ui| {
+        let art = Rect::from_center_size(art_center, Vec2::splat(ART_ICON * s));
+        if entry.kind == EntryKind::Dir {
+            thumbs::paint_folder(ui, thumbs, entry, art);
+        } else if !thumbs::paint(ui, palette, thumbs, entry, art_area, false) {
+            art::paint_entry(ui.painter(), art, entry);
+        }
+        if entry.link_target.is_some() {
+            deco::link_badge(ui.painter(), palette, art);
+        }
+    });
 
     match edit {
         Some(edit) => {
@@ -756,7 +772,7 @@ fn icon_cell(
             rename::field(ui, palette, field, edit, true);
         }
         None => {
-            painter.galley(pos2(card.center().x, name_top), name.clone(), palette.text);
+            drag.faint(ui, |ui| ui.painter().galley(pos2(card.center().x, name_top), name.clone(), palette.text));
             if name_elided {
                 response.clone().on_hover_text(display_name.as_ref());
             }
@@ -823,17 +839,19 @@ pub fn gallery_view(
         } else if entry.is_dir() && crate::dnd::spring_hover(ui, scope.with(("quack-stage-spring", &entry.path)), drag.here, 0.6) {
             action = Some(ViewAction::Open(index));
         }
-        if let Some(texture) = previews.texture_for(ui.ctx(), &entry.path, 0, well.width().max(well.height()) * palette.ppp) {
-            let rect = crate::preview_cache::fit_rect(&texture, well, palette.ppp);
-            ui.painter().image(
-                texture.id(),
-                rect,
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        } else if entry.kind == EntryKind::Dir || !thumbs::paint(ui, palette, thumbs, entry, well, false) {
-            art::paint_entry(ui.painter(), Rect::from_center_size(well.center(), Vec2::splat(ART_STAGE)), entry);
-        }
+        drag.faint(ui, |ui| {
+            if let Some(texture) = previews.texture_for(ui.ctx(), &entry.path, 0, well.width().max(well.height()) * palette.ppp) {
+                let rect = crate::preview_cache::fit_rect(&texture, well, palette.ppp);
+                ui.painter().image(
+                    texture.id(),
+                    rect,
+                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            } else if entry.kind == EntryKind::Dir || !thumbs::paint(ui, palette, thumbs, entry, well, false) {
+                art::paint_entry(ui.painter(), Rect::from_center_size(well.center(), Vec2::splat(ART_STAGE)), entry);
+            }
+        });
         drag.ring(ui.painter(), palette, well, m.icon_cell_radius);
         drag.end(ui);
         if response.double_clicked() {
@@ -880,12 +898,12 @@ pub fn gallery_view(
     // Resolve the offset before virtualization: an offscreen cell is not painted.
     let folder = entries.first().and_then(|e| e.path.parent());
     let follow_id = scope.with(("quack-follow-gallery", folder));
-    let cells = crate::follow::Rows { top: 0.0, row_h: m.gallery_step, view_h: strip.width() - 2.0 * PAD_X };
+    let cells = crate::follow::Rows { row_h: m.gallery_step, view_h: strip.width() - 2.0 * PAD_X };
     let mut strip_ui = ui.new_child(egui::UiBuilder::new().max_rect(strip.shrink2(vec2(PAD_X, 0.0))));
     let mut scroll = egui::ScrollArea::horizontal().id_salt(scope.with("quack-gallery-strip")).auto_shrink([false, false]);
     if let Some(offset) = marquee::take_scroll(ui, band_id) {
         scroll = scroll.horizontal_scroll_offset(offset.x);
-    } else if let Some(offset) = crate::follow::offset(ui, follow_id, cursor, cells) {
+    } else if let Some(offset) = crate::follow::offset(ui, follow_id, cursor.map(|index| index as f32 * m.gallery_step), cells) {
         scroll = scroll.horizontal_scroll_offset(offset);
     }
     let shown = scroll.show(
@@ -924,12 +942,14 @@ pub fn gallery_view(
                 }
                 drag.ring(ui.painter(), palette, rect, m.icon_cell_radius);
                 let art = rect.shrink2(vec2(22.0, 12.0) * m.item);
-                if entry.kind == EntryKind::Dir || !thumbs::paint(ui, palette, thumbs, entry, art, false) {
-                    art::paint_entry(ui.painter(), art, entry);
-                }
-                if entry.link_target.is_some() {
-                    deco::link_badge(ui.painter(), palette, art);
-                }
+                drag.faint(ui, |ui| {
+                    if entry.kind == EntryKind::Dir || !thumbs::paint(ui, palette, thumbs, entry, art, false) {
+                        art::paint_entry(ui.painter(), art, entry);
+                    }
+                    if entry.link_target.is_some() {
+                        deco::link_badge(ui.painter(), palette, art);
+                    }
+                });
                 drag.end(ui);
                 if response.hovered() {
                     ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -1143,7 +1163,7 @@ mod frame_tests {
             let mut thumbs = ThumbCache::default();
             let mut previews = PreviewCache::default();
             let menu = MenuContext { sort: SortKey::Name, order: SortOrder::default(),
-                view: crate::ViewMode::Icons, show_hidden: false, can_paste: false, paste_count: 0, recent: false, can_undo: false, can_redo: false, split: false };
+                view: crate::ViewMode::Icons, show_hidden: false, can_paste: false, paste_count: 0, recent: false, can_undo: false, can_redo: false, split: false, group: None };
             let mut painted = false;
             // ScrollArea applies requested offsets on the next layout pass.
             for _ in 0..3 {

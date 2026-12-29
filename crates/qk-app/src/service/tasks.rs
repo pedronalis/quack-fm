@@ -238,6 +238,7 @@ pub(crate) fn run_listings(
         }, |listing| {
             if options.media { media(listing); }
             qk_core::date_labels::prepare(&mut listing.entries);
+            qk_core::group::arrange(&mut listing.entries, options.group, options.sort);
         });
         let mut listing = match listing {
             Ok(listing) => listing,

@@ -6,6 +6,8 @@
 use egui::{CornerRadius, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
 use qk_core::actions::{Action, FileClass};
+use qk_core::date_labels::DisplayDay;
+use qk_core::group::GroupBy;
 use qk_core::{Entry, SortKey, SortOrder, TagDef};
 
 use crate::chrome::ViewMode;
@@ -37,6 +39,7 @@ pub enum MenuAction {
     OpenInTerminal,
     SortBy(SortKey),
     SetSortOrder(SortOrder),
+    GroupBy(GroupBy),
     SetView(ViewMode),
     ToggleHidden,
     /// Two panes side by side, or one.
@@ -91,6 +94,8 @@ pub enum MenuAction {
     /// An `.iso`/`.img` written onto a pendrive.
     WriteImage,
     Redo,
+    /// The file, to a phone that reads the code on the screen.
+    SendToPhone,
     /// A link to each selected item, next to it.
     CreateShortcut,
     NewTextFile,
@@ -114,6 +119,8 @@ pub enum MenuAction {
 pub struct MenuContext {
     pub sort: SortKey,
     pub order: SortOrder,
+    /// How the items are gathered; `None` where the view has no groups.
+    pub group: Option<GroupBy>,
     pub view: ViewMode,
     pub show_hidden: bool,
     pub can_paste: bool,
@@ -127,6 +134,13 @@ pub struct MenuContext {
     pub can_redo: bool,
     /// Two panes side by side.
     pub split: bool,
+}
+
+impl MenuContext {
+    /// What each group of `entries` is headed by.
+    pub(crate) fn headings(&self, entries: &[Entry], today: DisplayDay) -> Vec<(String, usize)> {
+        qk_core::group::headings(entries, self.group.unwrap_or_default(), self.sort, today)
+    }
 }
 
 /// The item a row menu is about.
@@ -265,12 +279,28 @@ fn open_with(ui: &mut Ui, palette: &Palette, path: &std::path::Path, p: &mut Opt
     });
 }
 
-/// "Convert to" and "More actions", for a picture, a video, a sound or a PDF.
+/// "Send to phone", between "Convert to" and "More actions" for a picture, a video, a
+/// sound or a PDF.
 fn quick_actions(ui: &mut Ui, palette: &Palette, target: MenuTarget, p: &mut Option<MenuAction>) {
-    let Some(class) = FileClass::of_path(target.path) else { return };
+    // One file at a time: a phone downloads what one address leads to.
+    let phone = |ui: &mut Ui, p: &mut Option<MenuAction>| {
+        if target.selected_count.max(target.count) <= 1 {
+            item(ui, palette, Some(Icon::Phone), tr!("Send to phone", "Enviar para o celular"), "", !target.broken_symlink, MenuAction::SendToPhone, p);
+        }
+    };
+    let Some(class) = FileClass::of_path(target.path) else {
+        if target.selected_count.max(target.count) <= 1 {
+            divider(ui, palette);
+            phone(ui, p);
+        }
+        return;
+    };
     let offer = qk_core::actions::menu(class, &qk_core::actions::lower_ext(target.path), target.count, qk_core::actions::transcribes());
     divider(ui, palette);
     for (icon, label, groups) in [(Icon::Convert, tr!("Convert to", "Converter para"), &offer.convert), (Icon::Wand, tr!("More actions", "Mais ações"), &offer.more)] {
+        if icon == Icon::Wand {
+            phone(ui, p);
+        }
         let row = submenu_item(ui, palette, icon, label);
         egui::containers::menu::SubMenu::new().show(ui, &row, |ui| {
             begin(ui, palette);
@@ -412,7 +442,8 @@ fn actions_menu(ui: &mut Ui, palette: &Palette, path: &std::path::Path, is_dir: 
         begin(ui, palette);
         let mut any = false;
         for (index, action) in actions.iter().enumerate().filter(|(_, a)| offered(a.kinds, path, is_dir)) {
-            item(ui, palette, None, &action.name, "", true, MenuAction::RunAction(index), p);
+            let keys = action.shortcut.as_deref().and_then(qk_core::keybindings::normalize).unwrap_or_default();
+            item(ui, palette, None, &action.name, &keys.replace('+', " "), true, MenuAction::RunAction(index), p);
             any = true;
         }
         if any {
@@ -505,7 +536,7 @@ pub fn background_menu(ui: &mut Ui, palette: &Palette, cx: MenuContext) -> Optio
     let sort = submenu_item(ui, palette, Icon::Sort, tr!("Sort by", "Ordenar por"));
     egui::containers::menu::SubMenu::new().show(ui, &sort, |ui| {
         begin(ui, palette);
-        sort_items(ui, palette, cx.sort, cx.order, p);
+        sort_items(ui, palette, (cx.sort, cx.order, cx.group), p);
     });
     let view = submenu_item(ui, palette, Icon::Grid, tr!("View", "Visualização"));
     egui::containers::menu::SubMenu::new().show(ui, &view, |ui| {
@@ -667,20 +698,35 @@ pub fn more_menu(ui: &mut Ui, palette: &Palette, cx: MenuContext, has_selection:
 }
 
 /// The toolbar's sort button menu: the same rows as "Sort by".
-pub fn sort_menu(ui: &mut Ui, palette: &Palette, sort: SortKey, order: SortOrder) -> Option<MenuAction> {
+pub fn sort_menu(ui: &mut Ui, palette: &Palette, now: (SortKey, SortOrder, Option<GroupBy>)) -> Option<MenuAction> {
     let mut picked = None;
     begin(ui, palette);
-    sort_items(ui, palette, sort, order, &mut picked);
+    sort_items(ui, palette, now, &mut picked);
     picked
 }
 
-fn sort_items(ui: &mut Ui, palette: &Palette, sort: SortKey, order: SortOrder, p: &mut Option<MenuAction>) {
+fn sort_items(
+    ui: &mut Ui,
+    palette: &Palette,
+    (sort, order, group): (SortKey, SortOrder, Option<GroupBy>),
+    p: &mut Option<MenuAction>,
+) {
     for key in [SortKey::Name, SortKey::Size, SortKey::Modified, SortKey::Created, SortKey::Kind] {
         item(ui, palette, (sort == key).then_some(Icon::Check), key.label(), "", true, MenuAction::SortBy(key), p);
     }
     divider(ui, palette);
     for o in [SortOrder::Ascending, SortOrder::Descending] {
         item(ui, palette, (order == o).then_some(Icon::Check), o.label(), "", true, MenuAction::SetSortOrder(o), p);
+    }
+    let Some(group) = group else { return };
+    divider(ui, palette);
+    section_label(ui, palette, tr!("Group by", "Agrupar por"));
+    for (by, label) in [
+        (GroupBy::None, tr!("None", "Nenhum")),
+        (GroupBy::Kind, tr!("Kind", "Tipo")),
+        (GroupBy::Date, tr!("Date", "Data")),
+    ] {
+        item(ui, palette, (group == by).then_some(Icon::Check), label, "", true, MenuAction::GroupBy(by), p);
     }
 }
 

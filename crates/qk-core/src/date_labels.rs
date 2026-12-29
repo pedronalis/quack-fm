@@ -2,10 +2,10 @@
 //! drawing a date never touches the disk.
 use std::time::SystemTime;
 
-use chrono::{DateTime, FixedOffset, Local, NaiveDate, TimeDelta, Utc};
+use chrono::{DateTime, FixedOffset, Local, NaiveDate, NaiveDateTime, TimeDelta, Utc};
 
 use crate::format::{full, relative_to};
-use crate::{DateStyle, Entry, ListColumn};
+use crate::{DateStyle, Entry, ListColumn, SortKey};
 
 /// Current timezone offset, sampled by the status worker (also across DST changes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,7 +18,7 @@ impl Default for DateClock {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DisplayDay(NaiveDate);
+pub struct DisplayDay(pub(crate) NaiveDate);
 
 fn utc_datetime(time: SystemTime) -> Option<DateTime<Utc>> {
     match time.duration_since(SystemTime::UNIX_EPOCH) {
@@ -33,6 +33,10 @@ fn utc_datetime(time: SystemTime) -> Option<DateTime<Utc>> {
             }
         }
     }
+}
+
+fn local(time: SystemTime, offset: i16) -> Option<NaiveDateTime> {
+    utc_datetime(time)?.naive_utc().checked_add_signed(TimeDelta::minutes(offset.into()))
 }
 
 impl DateClock {
@@ -67,6 +71,19 @@ pub fn prepare(entries: &mut [Entry]) {
 }
 
 impl Entry {
+    /// The local day of the date `sort` goes by; of the last change to the contents for the others.
+    pub(crate) fn day(&self, sort: SortKey) -> Option<NaiveDate> {
+        let (index, time) = match sort {
+            SortKey::Added => (0, self.changed),
+            SortKey::Created => (2, self.created),
+            SortKey::Accessed => (3, self.accessed),
+            _ => (1, self.mtime),
+        };
+        let offset = self.date_offsets[index];
+        (offset != i16::MIN).then_some(())?;
+        Some(local(time?, offset)?.date())
+    }
+
     pub fn date_text(&self, column: ListColumn, style: DateStyle, day: DisplayDay) -> String {
         let (index, time) = match column {
             ListColumn::Added => (0, self.changed),
@@ -78,9 +95,7 @@ impl Entry {
         let (Some(time), offset @ -1439..) = (time, self.date_offsets[index]) else {
             return String::new();
         };
-        let local = utc_datetime(time)
-            .and_then(|utc| utc.naive_utc().checked_add_signed(TimeDelta::minutes(offset.into())));
-        match (local, style) {
+        match (local(time, offset), style) {
             (None, _) => "—".to_string(),
             (Some(local), DateStyle::Full) => full(local),
             (Some(local), DateStyle::Relative) => relative_to(local, day.0),

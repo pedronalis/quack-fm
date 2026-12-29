@@ -73,7 +73,27 @@ pub fn is_carried(ctx: &egui::Context, path: &Path) -> bool {
     carried(ctx).is_some_and(|c| c.membership.contains(path))
 }
 
-/// How long carried items take to fade, and to come back.
+fn cut_key() -> Id {
+    Id::unique("quack-cut")
+}
+
+/// The items cut to the clipboard and not pasted yet, in every window.
+pub fn set_cut(ctx: &egui::Context, paths: Option<Arc<HashSet<PathBuf>>>) {
+    ctx.data_mut(|d| match paths {
+        Some(paths) => {
+            d.insert_temp(cut_key(), paths);
+        }
+        None => d.remove::<Arc<HashSet<PathBuf>>>(cut_key()),
+    });
+}
+
+/// Whether `path` waits in the clipboard to be moved: its icon and name are
+/// drawn faded.
+pub fn is_cut(ctx: &egui::Context, path: &Path) -> bool {
+    ctx.data(|d| d.get_temp::<Arc<HashSet<PathBuf>>>(cut_key())).is_some_and(|cut| cut.contains(path))
+}
+
+/// How long carried or cut items take to fade, and to come back.
 const FADE_SECS: f32 = 0.12;
 
 /// One item of a view as drag source and drop target. While it is carried
@@ -83,6 +103,9 @@ pub struct DragItem {
     pub here: bool,
     pub dropped: Option<Dropped>,
     opacity: f32,
+    /// What the icon and the name are drawn with: less than the rest of the
+    /// item while it is cut.
+    faint: f32,
 }
 
 /// Wires item `index` (its response must sense drags) for dragging and,
@@ -101,15 +124,19 @@ pub fn item(
     source(response, entries, marked, index);
     let (here, dropped) = entries.get(index).map_or((false, None), |entry| target(response, entry));
     let opacity = ui.opacity();
+    let mut faint = opacity;
     if let Some(entry) = entries.get(index) {
         // Eased, so a large selection does not go dim in one frame.
-        let id = ui.scope_id().with(("quack-carried", &entry.path));
-        let t = deco::ease(ui, id, is_carried(ui.ctx(), &entry.path), FADE_SECS);
-        if t > 0.0 {
-            ui.multiply_opacity(1.0 + (palette.m.dragged_opacity - 1.0) * t);
-        }
+        let fade = |what: &str, on: bool| {
+            let t = deco::ease(ui, ui.scope_id().with((what, &entry.path)), on, FADE_SECS);
+            1.0 + (palette.m.dragged_opacity - 1.0) * t
+        };
+        let carried = fade("quack-carried", is_carried(ui.ctx(), &entry.path));
+        let cut = fade("quack-cut", is_cut(ui.ctx(), &entry.path));
+        ui.multiply_opacity(carried);
+        faint *= carried.min(cut);
     }
-    DragItem { here, dropped, opacity }
+    DragItem { here, dropped, opacity, faint }
 }
 
 impl DragItem {
@@ -125,6 +152,15 @@ impl DragItem {
                 StrokeKind::Inside,
             );
         }
+    }
+
+    /// Draws the item's icon or name: faded while the item is cut.
+    pub fn faint<R>(&self, ui: &mut Ui, draw: impl FnOnce(&mut Ui) -> R) -> R {
+        let around = ui.opacity();
+        ui.set_opacity(self.faint);
+        let drawn = draw(ui);
+        ui.set_opacity(around);
+        drawn
     }
 
     /// Back to full opacity for what follows the item.
@@ -240,34 +276,6 @@ pub fn choose_target(targets: &[DropTarget], pos: egui::Pos2, fallback: &Path) -
         .max_by_key(|t| t.folder).map_or_else(|| fallback.to_path_buf(), |t| t.path.clone())
 }
 
-#[cfg(test)]
-mod external_tests {
-    use super::*;
-
-    #[test]
-    fn external_drop_prefers_folder_then_column_then_focus_and_ignores_clipped_rows() {
-        let region = |x, y, w, h| Rect::from_min_size(pos2(x, y), vec2(w, h));
-        let targets = vec![
-            DropTarget { rect: region(200.0, 80.0, 200.0, 500.0), path: "/left".into(), folder: false },
-            DropTarget { rect: region(400.0, 80.0, 200.0, 500.0), path: "/right".into(), folder: false },
-            DropTarget { rect: region(200.0, 100.0, 200.0, 30.0), path: "/left/folder".into(), folder: true },
-            DropTarget { rect: region(0.0, 100.0, 180.0, 30.0), path: "/favorite".into(), folder: true },
-            DropTarget { rect: region(200.0, 40.0, 200.0, 30.0).intersect(region(200.0, 80.0, 200.0, 500.0)), path: "/hidden".into(), folder: true },
-        ];
-        for (pos, expected) in [
-            (pos2(250.0, 110.0), "/left/folder"),
-            (pos2(450.0, 110.0), "/right"),
-            (pos2(250.0, 200.0), "/left"),
-            (pos2(50.0, 110.0), "/favorite"),
-            (pos2(250.0, 50.0), "/focus"),
-            (pos2(900.0, 700.0), "/focus"),
-        ] {
-            assert_eq!(choose_target(&targets, pos, Path::new("/focus")), PathBuf::from(expected));
-        }
-    }
-}
-
-
 #[derive(Clone, Default)]
 struct ExternalTargets {
     pos: Option<egui::Pos2>,
@@ -319,4 +327,31 @@ pub fn external_marker(ctx: &egui::Context, palette: &Palette) {
     ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("quack-external-drop-ring")))
         .rect_stroke(target.rect, CornerRadius::same(palette.m.item_radius),
             Stroke::new(palette.m.drop_ring, palette.text), StrokeKind::Inside);
+}
+
+#[cfg(test)]
+mod external_tests {
+    use super::*;
+
+    #[test]
+    fn external_drop_prefers_folder_then_column_then_focus_and_ignores_clipped_rows() {
+        let region = |x, y, w, h| Rect::from_min_size(pos2(x, y), vec2(w, h));
+        let targets = vec![
+            DropTarget { rect: region(200.0, 80.0, 200.0, 500.0), path: "/left".into(), folder: false },
+            DropTarget { rect: region(400.0, 80.0, 200.0, 500.0), path: "/right".into(), folder: false },
+            DropTarget { rect: region(200.0, 100.0, 200.0, 30.0), path: "/left/folder".into(), folder: true },
+            DropTarget { rect: region(0.0, 100.0, 180.0, 30.0), path: "/favorite".into(), folder: true },
+            DropTarget { rect: region(200.0, 40.0, 200.0, 30.0).intersect(region(200.0, 80.0, 200.0, 500.0)), path: "/hidden".into(), folder: true },
+        ];
+        for (pos, expected) in [
+            (pos2(250.0, 110.0), "/left/folder"),
+            (pos2(450.0, 110.0), "/right"),
+            (pos2(250.0, 200.0), "/left"),
+            (pos2(50.0, 110.0), "/favorite"),
+            (pos2(250.0, 50.0), "/focus"),
+            (pos2(900.0, 700.0), "/focus"),
+        ] {
+            assert_eq!(choose_target(&targets, pos, Path::new("/focus")), PathBuf::from(expected));
+        }
+    }
 }

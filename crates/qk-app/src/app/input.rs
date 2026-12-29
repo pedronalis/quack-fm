@@ -99,6 +99,9 @@ impl QuackApp {
         if self.w.has_modal() || self.ops.dialog.is_some() || self.w.trash_place.confirm.is_some() {
             return;
         }
+        if qk_ui::settings::capturing(ctx) {
+            return;
+        }
         let picker_confirm = self.picker.as_ref().is_some_and(|session| session.confirm.is_some());
 
         if !picker_confirm && !self.is_rebound("Connect to server") && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::K)) {
@@ -127,7 +130,7 @@ impl QuackApp {
             || self.in_trash()
             || self.w.compare.is_some()
             || self.w.dupes.is_some());
-        if !picker_confirm && self.handle_custom_keybindings(ctx, folder_keys) {
+        if !picker_confirm && (self.handle_custom_keybindings(ctx, folder_keys) || folder_keys && self.handle_action_keys(ctx)) {
             return;
         }
 
@@ -802,8 +805,8 @@ impl QuackApp {
                 }
             }
         }
-        if self.w.chrome.view == ViewMode::Gallery {
-            // The gallery steps sideways.
+        if matches!(self.w.chrome.view, ViewMode::Icons | ViewMode::Gallery) {
+            // Side by side, as in Recents: only columns and lists go in and out of folders.
             presses.up += std::mem::take(&mut presses.left);
             presses.down += std::mem::take(&mut presses.right);
         }
@@ -836,8 +839,13 @@ impl QuackApp {
                 if !egui::Popup::is_any_open(ctx) {
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
-            } else if let Some(column) = self.columns_mut().stack.last_mut() {
-                column.selected = None;
+            } else {
+                if !egui::Popup::is_any_open(ctx) {
+                    self.cancel_cut();
+                }
+                if let Some(column) = self.columns_mut().stack.last_mut() {
+                    column.selected = None;
+                }
             }
         }
         for _ in 0..presses.enter + presses.open {
@@ -1060,28 +1068,7 @@ impl QuackApp {
             if !allowed {
                 continue;
             }
-            let matched = ctx.input_mut(|i| {
-                let pos = i.events.iter().position(|e| {
-                    matches!(
-                        e,
-                        egui::Event::Key { key: ek, pressed: true, modifiers, .. }
-                            if *ek == key
-                                && binding.matches_modifiers(
-                                    modifiers.ctrl,
-                                    modifiers.shift,
-                                    modifiers.alt,
-                                    modifiers.mac_cmd || (modifiers.command && !modifiers.ctrl),
-                                )
-                    )
-                });
-                if let Some(idx) = pos {
-                    i.events.remove(idx);
-                    true
-                } else {
-                    false
-                }
-            });
-            if !matched {
+            if take_chord(ctx, &binding, key).is_none() {
                 continue;
             }
             match action_label.as_str() {
@@ -1135,6 +1122,47 @@ impl QuackApp {
         false
     }
 
+    /// Runs the custom action whose chord was pressed, on the selection. The
+    /// app's own shortcuts win over a chord written by hand in the config.
+    fn handle_action_keys(&mut self, ctx: &egui::Context) -> bool {
+        if !ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))) {
+            return false;
+        }
+        for index in 0..self.config.actions.len() {
+            let Some(chord) = self.config.actions[index].shortcut.as_deref().and_then(qk_core::keybindings::parse) else { continue };
+            let Some(key) = egui_key_from_canonical(&chord.key) else { continue };
+            let asking = qk_core::keybindings::Asking::Action(Some(index));
+            if !chord.suits_an_action() || qk_core::keybindings::taken_by(&chord, &self.config, asking).is_some() {
+                continue;
+            }
+            match take_chord(ctx, &chord, key) {
+                Some(false) => self.run_action(index, None),
+                // Held down: one press starts one program.
+                Some(true) => {}
+                None => continue,
+            }
+            return true;
+        }
+        false
+    }
+
+}
+
+/// Takes a press of `chord` out of this frame's events: `Some(repeat)` if
+/// there was one.
+pub(super) fn take_chord(ctx: &egui::Context, chord: &qk_core::keybindings::KeyBinding, chord_key: Key) -> Option<bool> {
+    ctx.input_mut(|i| {
+        let (index, repeat) = i.events.iter().enumerate().find_map(|(index, event)| match event {
+            egui::Event::Key { key, pressed: true, repeat, modifiers: m, .. }
+                if *key == chord_key && chord.matches_modifiers(m.ctrl, m.shift, m.alt, m.mac_cmd || (m.command && !m.ctrl)) =>
+            {
+                Some((index, *repeat))
+            }
+            _ => None,
+        })?;
+        i.events.remove(index);
+        Some(repeat)
+    })
 }
 
 /// H, J, K and L turned into ←, ↓, ↑ and →, their text dropped so it finds no

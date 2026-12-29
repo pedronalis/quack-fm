@@ -4,10 +4,11 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use egui::{
-    Color32, ColorImage, CornerRadius, FontId, Painter, Rect, Stroke, TextureHandle, Vec2, pos2, vec2,
+    Color32, ColorImage, CornerRadius, FontId, Painter, Rect, Stroke, TextureHandle, TextureId, Vec2, pos2, vec2,
 };
 
 use qk_core::{Entry, EntryKind};
@@ -19,6 +20,8 @@ use crate::theme::Palette;
 enum Body {
     Picture { image: Option<ColorImage>, texture: Option<TextureHandle>, length_ms: Option<u64> },
     Text(String),
+    /// The photos of a folder; their pictures are slots of their own.
+    Folder(Arc<[(PathBuf, SystemTime)]>),
     Failed,
 }
 
@@ -72,6 +75,7 @@ impl ThumbCache {
                 Body::Picture { image: Some(ready.image), texture: None, length_ms: ready.length_ms },
             ),
             ThumbEvent::Text { path, mtime, excerpt } => (path, mtime, ThumbSize::Large, Body::Text(excerpt)),
+            ThumbEvent::Folder { path, mtime, photos } => (path, mtime, ThumbSize::Large, Body::Folder(photos)),
             ThumbEvent::Failed(failed) if failed.transient => {
                 // No slot: the next time the screen changes, it is asked again.
                 if self.requested.get(&failed.path).is_some_and(|(m, _)| *m == failed.mtime) {
@@ -98,7 +102,9 @@ impl ThumbCache {
         self.slots.insert(path, Slot { mtime, size, body, used: self.clock });
         if self.slots.len() > CAPACITY {
             // Drop the eighth that was drawn longest ago; textures go with them.
-            let mut ages: Vec<(u64, PathBuf)> = self.slots.iter().map(|(p, s)| (s.used, p.clone())).collect();
+            // Never what the last frame drew: it would be asked for again at once.
+            let off_screen = self.slots.iter().filter(|(path, _)| !self.spare_index.contains_key(*path));
+            let mut ages: Vec<(u64, PathBuf)> = off_screen.map(|(p, s)| (s.used, p.clone())).collect();
             ages.sort_unstable_by_key(|(used, _)| *used);
             for (_, old) in ages.into_iter().take(CAPACITY / 8) {
                 self.slots.remove(&old);
@@ -139,34 +145,66 @@ impl ThumbCache {
         }
         let mtime = entry.mtime?;
         source_for(&entry.path)?;
-        if let Some(&index) = self.seen_index.get(&entry.path) {
+        self.ask(&entry.path, mtime, size);
+        Some(mtime)
+    }
+
+    fn ask(&mut self, path: &Path, mtime: SystemTime, size: ThumbSize) {
+        if let Some(&index) = self.seen_index.get(path) {
             self.seen[index].size = self.seen[index].size.max(size);
         } else {
-            let (key, request) = if let Some((key, index)) = self.spare_index.remove_entry(&entry.path) {
+            let (key, request) = if let Some((key, index)) = self.spare_index.remove_entry(path) {
                 let path = std::mem::take(&mut self.spare[index].path);
                 (key, ThumbRequest { path, mtime, size })
             } else {
-                (entry.path.clone(), ThumbRequest { path: entry.path.clone(), mtime, size })
+                (path.to_path_buf(), ThumbRequest { path: path.to_path_buf(), mtime, size })
             };
             self.seen_index.insert(key, self.seen.len());
             self.seen.push(request);
         }
-        Some(mtime)
+    }
+
+    /// The photos that stick out of a folder's icon, as textures and their
+    /// sizes. None until every one of them came back, so the icon changes once.
+    pub fn folder_photos(&mut self, ctx: &egui::Context, folder: &Entry, size: ThumbSize) -> [Option<(TextureId, Vec2)>; 2] {
+        let mut pictures = [None; 2];
+        let Some(mtime) = folder.mtime else { return pictures };
+        self.ask(&folder.path, mtime, ThumbSize::Normal);
+        let Some(Slot { body: Body::Folder(photos), .. }) = self.current(&folder.path, mtime) else { return pictures };
+        let photos = photos.clone();
+        let mut waiting = false;
+        for (picture, (path, mtime)) in pictures.iter_mut().zip(photos.iter()) {
+            self.ask(path, *mtime, size);
+            waiting |= self.current(path, *mtime).is_none();
+            if let Some(Art::Picture(texture, _)) = self.drawn(ctx, path, *mtime) {
+                *picture = Some((texture.id(), texture.size_vec2()));
+            }
+        }
+        if waiting { [None; 2] } else { pictures }
     }
 
     fn art(&mut self, ctx: &egui::Context, entry: &Entry, size: ThumbSize) -> Option<Art<'_>> {
         let mtime = self.note(entry, size)?;
+        self.drawn(ctx, &entry.path, mtime)
+    }
+
+    /// The slot of this version of the file, marked as just drawn.
+    fn current(&mut self, path: &Path, mtime: SystemTime) -> Option<&mut Slot> {
         self.clock += 1;
-        let clock = self.clock;
         // A smaller picture still beats an icon while the larger one decodes.
-        let slot = self.slots.get_mut(&entry.path).filter(|slot| slot.mtime == mtime)?;
-        slot.used = clock;
+        let slot = self.slots.get_mut(path).filter(|slot| slot.mtime == mtime)?;
+        slot.used = self.clock;
+        Some(slot)
+    }
+
+    fn drawn(&mut self, ctx: &egui::Context, path: &Path, mtime: SystemTime) -> Option<Art<'_>> {
+        let slot = self.current(path, mtime)?;
         match &mut slot.body {
             Body::Picture { image, texture, length_ms } => {
                 if texture.is_none() {
                     let image = image.take()?;
                     *texture = Some(ctx.load_texture(
-                        format!("quack-thumb-{}", entry.path.display()),
+                        format!("quack-thumb-{}", path.display()),
                         image,
                         egui::TextureOptions::LINEAR,
                     ));
@@ -174,7 +212,7 @@ impl ThumbCache {
                 Some(Art::Picture(texture.as_ref()?, *length_ms))
             }
             Body::Text(text) => Some(Art::Text(text)),
-            Body::Failed => None,
+            Body::Folder(_) | Body::Failed => None,
         }
     }
 }
@@ -193,6 +231,19 @@ impl Slot {
 enum Art<'a> {
     Picture(&'a TextureHandle, Option<u64>),
     Text(&'a str),
+}
+
+/// Draws a folder's art in `area`, with its photos sticking out if it has any
+/// and no symbol of its own.
+pub fn paint_folder(ui: &egui::Ui, cache: &mut ThumbCache, folder: &Entry, area: Rect) {
+    if crate::art::for_entry(ui.ctx(), folder) == crate::art::Art::Folder(crate::art::Folder::Plain) {
+        let side = area.width() * ui.ctx().pixels_per_point();
+        let photos = cache.folder_photos(ui.ctx(), folder, ThumbSize::for_side(side));
+        if photos.iter().any(Option::is_some) {
+            return crate::art::paint_folder_with(ui.painter(), area, photos);
+        }
+    }
+    crate::art::paint_entry(ui.painter(), area, folder);
 }
 
 /// Draws the thumbnail of `entry` inside `area`. False when there is none (yet)
@@ -456,6 +507,49 @@ mod tests {
             image: ColorImage::filled([4, 4], Color32::WHITE),
             length_ms: None,
         })
+    }
+
+    #[test]
+    fn a_folder_shows_its_photos_once_all_came_back() {
+        let (ctx, mut cache) = (egui::Context::default(), ThumbCache::default());
+        let now = SystemTime::UNIX_EPOCH;
+        let mut folder = entry("/f/trip", now);
+        folder.kind = EntryKind::Dir;
+        let wanted = |cache: &mut ThumbCache| cache.take_wanted().unwrap_or_default().iter().map(|r| r.path.clone()).collect::<Vec<_>>();
+        let shown = |cache: &mut ThumbCache, folder: &Entry| cache.folder_photos(&ctx, folder, L).iter().flatten().count();
+        assert_eq!(shown(&mut cache, &folder), 0);
+        assert_eq!(wanted(&mut cache), [Path::new("/f/trip")]);
+        let photos: Arc<[_]> = [("/f/trip/a.jpg".into(), now), ("/f/trip/b.jpg".into(), now)].into();
+        cache.fill(ThumbEvent::Folder { path: "/f/trip".into(), mtime: now, photos });
+        assert_eq!(shown(&mut cache, &folder), 0);
+        assert_eq!(wanted(&mut cache), [Path::new("/f/trip/a.jpg"), Path::new("/f/trip/b.jpg")]);
+        cache.fill(picture("/f/trip/a.jpg", now, L));
+        assert_eq!(shown(&mut cache, &folder), 0);
+        assert_eq!(wanted(&mut cache), [Path::new("/f/trip/b.jpg")]);
+        // One that cannot be read leaves the other alone on the icon.
+        cache.fill(ThumbEvent::Failed(ThumbFailed { path: "/f/trip/b.jpg".into(), mtime: now, transient: false }));
+        assert_eq!(shown(&mut cache, &folder), 1);
+        assert!(wanted(&mut cache).is_empty());
+        // A file put in or taken out makes the folder new.
+        folder.mtime = Some(now + Duration::from_secs(1));
+        assert_eq!(shown(&mut cache, &folder), 0);
+        assert_eq!(wanted(&mut cache), [Path::new("/f/trip")]);
+    }
+
+    #[test]
+    fn a_screen_with_more_pictures_than_the_limit_keeps_them_all() {
+        let mut cache = ThumbCache::default();
+        let now = SystemTime::UNIX_EPOCH;
+        let screen = |folder: &str| (0..CAPACITY + 50).map(|n| entry(&format!("/{folder}/{n}.png"), now)).collect::<Vec<_>>();
+        for folder in ["first", "second"] {
+            let entries = screen(folder);
+            entries.iter().for_each(|e| { cache.note(e, L); });
+            assert_eq!(cache.take_wanted().unwrap().len(), entries.len());
+            entries.iter().for_each(|e| cache.fill(picture(e.path.to_str().unwrap(), now, L)));
+            entries.iter().for_each(|e| { cache.note(e, L); });
+            assert!(cache.take_wanted().is_some_and(|w| w.is_empty()), "nothing is asked for twice");
+        }
+        assert!(cache.slots.len() < 2 * CAPACITY, "what left the screen goes");
     }
 
     #[test]

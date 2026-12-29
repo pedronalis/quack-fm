@@ -476,8 +476,8 @@ fn show_results(
     let follow_at = follow::offset(
         ui,
         scroll_id,
-        view.selected,
-        follow::Rows { top: 0.0, row_h, view_h: body.height() },
+        view.selected.map(|index| index as f32 * row_h),
+        follow::Rows { row_h, view_h: body.height() },
     );
     let mut scroll = egui::ScrollArea::vertical().id_salt("quack-search-results").auto_shrink([false, false]);
     if let Some(y) = follow_at {

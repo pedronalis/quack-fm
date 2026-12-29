@@ -119,6 +119,7 @@ fn break_ui_geometry_matrix_never_panics_across_widths_and_scales() {
                     message: None,
                     op: Some(("Operação em andamento com título muito longo".into(), f32::NAN)),
                     suffix: Some("tudo ok".into()),
+                    release: Some("0.2.0".into()),
                 };
 
                 let mut out = ctx.run_ui(input(width, 800.0, vec![]), |ui| {
@@ -224,6 +225,7 @@ fn reduce_motion_stays_idle_without_continuous_repaints() {
         message: None,
         op: None,
         suffix: None,
+        release: Some("0.2.0".into()),
     };
     // Warm up initial egui layout/font passes (always request an immediate repaint).
     let mut delay = None;

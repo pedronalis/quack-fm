@@ -28,10 +28,11 @@ pub enum Section {
     Keyboard,
     Tags,
     Actions,
+    About,
 }
 
 impl Section {
-    pub const ALL: [Section; 9] = [
+    pub const ALL: [Section; 10] = [
         Self::Appearance,
         Self::Accessibility,
         Self::Columns,
@@ -41,6 +42,7 @@ impl Section {
         Self::Keyboard,
         Self::Tags,
         Self::Actions,
+        Self::About,
     ];
 
     pub fn label(self) -> &'static str {
@@ -54,6 +56,7 @@ impl Section {
             Self::Keyboard => tr!("Keyboard", "Teclado"),
             Self::Tags => "Tags",
             Self::Actions => tr!("Actions", "Ações"),
+            Self::About => tr!("About", "Sobre"),
         }
     }
 
@@ -68,6 +71,7 @@ impl Section {
             Self::Keyboard => Icon::Keyboard,
             Self::Tags => Icon::Tag,
             Self::Actions => Icon::Terminal,
+            Self::About => Icon::Info,
         }
     }
 }
@@ -105,6 +109,8 @@ pub enum SettingsAction {
     NewTag,
     /// Ask before deleting this tag (by id) and taking it off its files.
     DeleteTag(String),
+    /// Open the project's page in the browser.
+    ProjectPage,
 }
 
 /// The sections, with Restore defaults pinned at the bottom.
@@ -206,6 +212,7 @@ pub fn show(
                         Section::Keyboard => keyboard(&mut page, config),
                         Section::Tags => crate::tag_list::show(&mut page, config, view),
                         Section::Actions => crate::action_list::show(&mut page, config),
+                        Section::About => about(&mut page, config),
                     }
                     page.ui.add_space(pad[0]);
                 });
@@ -344,6 +351,20 @@ fn columns(page: &mut Page, config: &mut Config) {
     }
     page.slider(tr!("Minimum width", "Largura mínima"), false, &mut config.column_min_w, (160, 360, 10), " px");
     page.switch(tr!("Preview in its own column", "Prévia numa coluna própria"), false, &mut config.preview_column);
+}
+
+fn about(page: &mut Page, config: &mut Config) {
+    let (font, color) = (page.palette.text_font(12.5), page.palette.text_secondary);
+    let rect = page.row(tr!("Version", "Versão"), true);
+    deco::label_right(page.ui, rect, env!("CARGO_PKG_VERSION"), font.clone(), color);
+    let rect = page.row(tr!("License", "Licença"), false);
+    deco::label_right(page.ui, rect, "GPL-3.0", font.clone(), color);
+    let rect = page.row(tr!("Project page", "Página do projeto"), false);
+    let address = qk_core::release::PROJECT.trim_start_matches("https://");
+    if deco::web_link(page.ui, page.palette, rect, address, font, color).1 {
+        page.act(SettingsAction::ProjectPage);
+    }
+    page.switch(tr!("Tell me when a new version is out", "Avisar quando sair versão nova"), false, &mut config.release_notice);
 }
 
 fn list(page: &mut Page, config: &mut Config) {
@@ -693,6 +714,55 @@ fn egui_key_to_name(key: egui::Key) -> Option<String> {
     Some(name.to_string())
 }
 
+fn capturing_id(ctx: &egui::Context) -> Id {
+    Id::unique(("quack-key-capture", ctx.viewport_id()))
+}
+
+/// Whether a shortcut is being recorded in this window: the app's own keys
+/// stand back, or Ctrl+T would open a tab instead of being recorded.
+pub fn capturing(ctx: &egui::Context) -> bool {
+    let drawn: Option<u64> = ctx.data(|d| d.get_temp(capturing_id(ctx)));
+    drawn.is_some_and(|frame| frame + 1 >= ctx.cumulative_frame_nr())
+}
+
+/// Says a recording field is on screen, waiting for its keys.
+pub(crate) fn set_capturing(ctx: &egui::Context) {
+    let (id, frame) = (capturing_id(ctx), ctx.cumulative_frame_nr());
+    ctx.data_mut(|d| {
+        d.insert_temp(id, frame);
+    });
+}
+
+/// The key pressed this frame, taken from everything else. Ctrl+C, X and V
+/// come from the window as copy, cut and paste, never as keys.
+pub(crate) fn take_pressed(ctx: &egui::Context) -> Option<(egui::Key, egui::Modifiers)> {
+    ctx.input_mut(|input| {
+        let pressed = input.events.iter().find_map(|event| match event {
+            egui::Event::Key { key, pressed: true, modifiers, .. } => Some((*key, *modifiers)),
+            egui::Event::Copy => Some((egui::Key::C, egui::Modifiers::CTRL)),
+            egui::Event::Cut => Some((egui::Key::X, egui::Modifiers::CTRL)),
+            egui::Event::Paste(_) => Some((egui::Key::V, egui::Modifiers::CTRL)),
+            _ => None,
+        });
+        if pressed.is_some() {
+            use egui::Event::{Copy, Cut, Key, Paste};
+            input.events.retain(|e| !matches!(e, Key { pressed: true, .. } | Copy | Cut | Paste(_)));
+        }
+        pressed
+    })
+}
+
+/// What was pressed as a shortcut; `None` for a key no shortcut can have.
+pub(crate) fn binding_of(key: egui::Key, mods: egui::Modifiers) -> Option<qk_core::keybindings::KeyBinding> {
+    Some(qk_core::keybindings::KeyBinding {
+        ctrl: mods.ctrl,
+        shift: mods.shift,
+        alt: mods.alt,
+        super_key: mods.mac_cmd || mods.command && !mods.ctrl,
+        key: egui_key_to_name(key)?,
+    })
+}
+
 fn keyboard(page: &mut Page, config: &mut Config) {
     let palette = page.palette;
     let vp = page.ui.ctx().viewport_id();
@@ -742,6 +812,7 @@ fn keyboard(page: &mut Page, config: &mut Config) {
         let is_editing = rebindable && editing.as_ref().is_some_and(|(k, _)| k == *id);
         if is_editing {
             let skip_frame = editing.as_ref().is_some_and(|(_, fresh)| *fresh);
+            set_capturing(page.ui.ctx());
             if skip_frame {
                 editing = Some(((*id).to_string(), false));
             }
@@ -752,19 +823,7 @@ fn keyboard(page: &mut Page, config: &mut Config) {
             deco::label_center(page.ui, badge, tr!("Press the shortcut… (Esc cancels)", "Pressione o atalho… (Esc cancela)"), palette.text_font(11.5), palette.selection_text);
 
             if !skip_frame {
-                let captured = page.ui.ctx().input_mut(|inp| {
-                    let mut out = None;
-                    for event in &inp.events {
-                        if let egui::Event::Key { key, pressed: true, modifiers, .. } = event {
-                            out = Some((*key, *modifiers));
-                            break;
-                        }
-                    }
-                    if out.is_some() {
-                        inp.events.retain(|e| !matches!(e, egui::Event::Key { pressed: true, .. }));
-                    }
-                    out
-                });
+                let captured = take_pressed(page.ui.ctx());
                 if let Some((key, mods)) = captured {
                     if key == egui::Key::Escape && mods.is_none() {
                         editing = None;
@@ -773,29 +832,10 @@ fn keyboard(page: &mut Page, config: &mut Config) {
                         config.keybindings.remove(*id);
                         editing = None;
                         conflict_msg = None;
-                    } else if let Some(key_name) = egui_key_to_name(key) {
-                        let binding = qk_core::keybindings::KeyBinding {
-                            ctrl: mods.ctrl,
-                            shift: mods.shift,
-                            alt: mods.alt,
-                            super_key: mods.mac_cmd || mods.command && !mods.ctrl,
-                            key: key_name,
-                        };
+                    } else if let Some(binding) = binding_of(key, mods) {
                         let normalized = binding.format();
-                        let dup = SHORTCUTS.iter().any(|(other, _, other_keys)| {
-                            *other != *id
-                                && qk_core::keybindings::is_rebindable(other)
-                                && {
-                                    let other_spec = config
-                                        .keybindings
-                                        .get(*other)
-                                        .cloned()
-                                        .unwrap_or_else(|| other_keys.join("+"));
-                                    qk_core::keybindings::normalize(&other_spec)
-                                        .is_some_and(|n| n == normalized)
-                                }
-                        });
-                        if dup {
+                        let asking = qk_core::keybindings::Asking::Shortcut(id);
+                        if qk_core::keybindings::taken_by(&binding, config, asking).is_some() {
                             conflict_msg = Some(trf!("“{normalized}” is already in use.", "Atalho “{normalized}” já está em uso."));
                         } else {
                             let default_norm = qk_core::keybindings::normalize(&default_binding);
@@ -851,13 +891,22 @@ fn keyboard(page: &mut Page, config: &mut Config) {
 }
 
 /// Keycaps ending at `right`, left to right as typed. Returns their left edge.
-fn keys_left_of(ui: &Ui, palette: &Palette, right: f32, y: f32, keys: &[&str]) -> f32 {
+pub(crate) fn keys_left_of(ui: &Ui, palette: &Palette, right: f32, y: f32, keys: &[&str]) -> f32 {
     let mut x = right;
     for key in keys.iter().rev() {
         let drawn = deco::keycap(ui, palette, pos2(x, y), key, palette.text_tertiary);
         x = drawn.left() - 4.0;
     }
     x
+}
+
+/// The same keycaps starting at `left`.
+pub(crate) fn keys_right_of(ui: &Ui, palette: &Palette, left: f32, y: f32, keys: &[&str], color: egui::Color32) {
+    let mut x = left - 4.0;
+    for key in keys {
+        x += 4.0 + deco::keycap_width(ui, palette, key);
+        deco::keycap(ui, palette, pos2(x, y), key, color);
+    }
 }
 
 // --- controls ---------------------------------------------------------------
