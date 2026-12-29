@@ -1,14 +1,100 @@
 //! Cheap media metadata for directory listings, independent of thumbnail decoding.
-use crate::thumb::MediaFacts;
-use std::path::Path;
-use std::time::SystemTime;
+use crate::sandbox::{self, Outcome};
+use crate::thumb::{file_uri, source_for, MediaFacts, ThumbSource};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+/// The job a worker does for [`photo_sizes`].
+pub const WORKER_JOB: &str = "photos";
+/// One worker's share: this many files, and as many bytes of paths as
+/// always fit in a command line.
+const BATCH: usize = 1024;
+const BATCH_BYTES: usize = 256 * 1024;
+/// How long one share may take, whatever its photos do to the workers.
+const BATCH_TIME: Duration = Duration::from_secs(60);
 
 pub fn read(root: &Path, path: &Path, mtime: SystemTime) -> Option<MediaFacts> {
-    use crate::thumb::{file_uri, source_for, ThumbSource};
-    let source = source_for(path)?;
+    read_all(root, &[(path, mtime)]).pop().flatten()
+}
+
+/// What the thumbnail cache says about each file, and for a picture it
+/// doesn't know, the size in the picture's header.
+pub fn read_all(root: &Path, files: &[(&Path, SystemTime)]) -> Vec<Option<MediaFacts>> {
+    let mut facts: Vec<_> = files.iter().map(|(path, mtime)| cached(root, path, *mtime)).collect();
+    let unknown = |i: &usize| facts[*i].size.is_none() && source_for(files[*i].0) == Some(ThumbSource::Image);
+    let photos: Vec<usize> = (0..files.len()).filter(unknown).collect();
+    let paths: Vec<&Path> = photos.iter().map(|&i| files[i].0).collect();
+    for (i, size) in photos.into_iter().zip(photo_sizes(&paths)) {
+        facts[i].size = size;
+    }
+    facts.into_iter().map(|facts| (facts != MediaFacts::default()).then_some(facts)).collect()
+}
+
+/// The size in each picture's header, read in confined processes wherever
+/// there are any.
+fn photo_sizes(paths: &[&Path]) -> Vec<Option<(u32, u32)>> {
+    if paths.is_empty() || !sandbox::available() {
+        return paths.iter().map(|path| photo_size(path)).collect();
+    }
+    let mut sizes = Vec::with_capacity(paths.len());
+    while sizes.len() < paths.len() {
+        let mut bytes = 0;
+        let fits = |path: &&&Path| {
+            bytes += path.as_os_str().len() + 1;
+            bytes <= BATCH_BYTES
+        };
+        let batch: Vec<&Path> = paths[sizes.len()..].iter().take(BATCH).take_while(fits).copied().collect();
+        sizes.extend(batch_sizes(&batch, |left, time| sandbox::run(&[WORKER_JOB.into()], left, time, left.len() * 8, None)));
+    }
+    sizes
+}
+
+/// A worker answers photo by photo: one that kills it loses only its own
+/// size, and the next worker goes on from there.
+fn batch_sizes(paths: &[&Path], worker: impl Fn(&[&Path], Duration) -> Outcome) -> Vec<Option<(u32, u32)>> {
+    let deadline = Instant::now() + BATCH_TIME;
+    let mut sizes = Vec::with_capacity(paths.len());
+    while sizes.len() < paths.len() {
+        let time = deadline.saturating_duration_since(Instant::now()).min(Duration::from_secs(20));
+        if time.is_zero() {
+            break;
+        }
+        let (Outcome::Done(answer) | Outcome::Crashed(answer) | Outcome::Stopped(answer)) = worker(&paths[sizes.len()..], time);
+        let read = answer.as_chunks().0;
+        sizes.extend(read.iter().map(|size| {
+            let size = u64::from_le_bytes(*size);
+            Some((size as u32, (size >> 32) as u32)).filter(|(w, h)| *w > 0 && *h > 0)
+        }));
+        if read.is_empty() {
+            sizes.push(None);
+        }
+    }
+    sizes.resize(paths.len(), None);
+    sizes
+}
+
+/// Worker side of [`photo_sizes`]: width and height of each file, 0 when
+/// unknown, sent as soon as it is read.
+pub fn answer(mut out: sandbox::Answer, files: &[PathBuf]) -> ! {
+    out.announce(files.len() * 8);
+    for file in files {
+        let (w, h) = photo_size(file).unwrap_or_default();
+        out.push(&[w.to_le_bytes(), h.to_le_bytes()].concat());
+    }
+    out.done()
+}
+
+fn photo_size(path: &Path) -> Option<(u32, u32)> {
+    image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_dimensions().ok()
+}
+
+fn cached(root: &Path, path: &Path, mtime: SystemTime) -> MediaFacts {
+    let mut facts = MediaFacts::default();
+    if source_for(path).is_none() {
+        return facts;
+    }
     let uri = file_uri(path);
     let name = crate::thumbnail_metadata::hashed_name(&uri);
-    let mut facts = MediaFacts::default();
     for size in ["x-large", "large", "normal"] {
         if let Some(found) = crate::thumbnail_metadata::cached_facts(&root.join(size).join(&name), &uri, mtime) {
             facts.size = facts.size.or(found.size);
@@ -18,19 +104,25 @@ pub fn read(root: &Path, path: &Path, mtime: SystemTime) -> Option<MediaFacts> {
             }
         }
     }
-    if facts.size.is_none() && source == ThumbSource::Image {
-        facts.size = image::ImageReader::open(path)
-            .ok()
-            .and_then(|reader| reader.with_guessed_format().ok())
-            .and_then(|reader| reader.into_dimensions().ok());
-    }
-    (facts != MediaFacts::default()).then_some(facts)
+    facts
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::thumb::{cache_path, file_uri, ThumbSize};
+
+    #[test]
+    fn a_photo_that_ends_its_worker_loses_only_its_own_size() {
+        let paths = ["0.png", "1.png", "bad.png", "3.png", "4.png"].map(Path::new);
+        let worker = |left: &[&Path], _| {
+            let read = left.iter().take_while(|path| **path != Path::new("bad.png")).count();
+            let answer = [7u32.to_le_bytes(), 3u32.to_le_bytes()].concat().repeat(read);
+            if read == left.len() { Outcome::Done(answer) } else { Outcome::Crashed(answer) }
+        };
+        let size = Some((7, 3));
+        assert_eq!(batch_sizes(&paths, worker), [size, size, None, size, size]);
+    }
 
     #[test]
     fn cache_requires_matching_uri_and_mtime_and_falls_back_to_image_header() {

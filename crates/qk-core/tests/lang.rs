@@ -8,6 +8,16 @@ use qk_core::{format, keybindings, tags, tr, trf};
 
 #[test]
 fn portuguese_reads_as_portuguese_and_english_comes_back() {
+    // The first run: tags the config doesn't bring are named in its language.
+    let dir = std::env::temp_dir().join(format!("quack-lang-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("quack")).unwrap();
+    std::fs::write(dir.join("quack/config.toml"), "language = \"pt\"\n").unwrap();
+    std::env::set_var("XDG_CONFIG_HOME", &dir);
+    let (config, _) = qk_core::config::Config::load();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!((config.language, config.tags[0].name.as_str()), (Language::Portuguese, "Vermelho"));
+    lang::use_language(Language::English);
+
     let english_tags = tags::default_tags();
     let mut mine = english_tags.clone();
     mine[1].name = "Clients".into();

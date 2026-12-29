@@ -87,6 +87,8 @@ The arrow keys go to the next file without closing the window.
 | ZIP, TAR, 7z, RAR, ISO | The files inside, without extracting |
 | EPUB, fonts, torrents | Cover, title and author; a sample of the font; the files and trackers |
 
+Each file opens in a separate process that can't read your other files or use the network. Linux enforces that through Landlock, on kernel 5.13 or newer. Without Landlock, the preview opens inside the app.
+
 <p align="center"><img alt="Quick Look showing a painting in a large window over the file list" src="site/assets/quick-look.webp" width="900"></p>
 
 ## Search
@@ -213,7 +215,8 @@ Quack calls these programs when they're installed. When one is missing, only wha
 
 - x86-64 only. There's no ARM build yet.
 - Replacing a file deletes the old one right away. It doesn't go to the trash, and undo can't bring it back. The same goes for files replaced when you merge two folders.
-- Previews don't run in a sandbox yet. Be careful with files you don't trust.
+- Video and audio play inside the app, not in the separate process the other previews use. Be careful with files you don't trust.
+- A video that only your graphics card can decode plays, but gets no thumbnail: the separate process has no access to the card.
 - The index takes space. Mine has 3 million files and folders and weighs 1.75 GB.
 - The interface is in English and Portuguese only.
 - I haven't tested it with a screen reader.

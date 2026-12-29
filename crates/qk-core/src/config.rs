@@ -692,8 +692,11 @@ impl Config {
     /// The user's config, whose language is the interface's from here on, and
     /// what the mistakes in its file cost.
     pub fn load() -> (Self, Option<ConfigMistakes>) {
-        let (config, mistakes) = load_from(&config_file());
+        // Named before the language is known.
+        let tags = crate::tags::default_tags();
+        let (mut config, mistakes) = load_from(&config_file());
         crate::lang::use_language(config.language);
+        crate::tags::follow_language(&mut config.tags, &tags);
         (config, mistakes)
     }
 

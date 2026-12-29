@@ -11,6 +11,7 @@ pub mod audio;
 pub mod comic;
 pub mod details;
 pub mod epub;
+pub mod sandbox;
 pub mod thumb;
 pub mod listing_facts;
 mod thumbnail_metadata;
@@ -270,8 +271,17 @@ pub fn warm_up_fonts() {
 pub fn warm_up() -> bool {
     use std::sync::OnceLock;
 
+    // Files whose streams are somewhere else: a "video" that is really a
+    // playlist would have the app fetch any address it names.
+    const ELSEWHERE: [&str; 7] = ["hlsdemux", "hlsdemux2", "dashdemux", "dashdemux2", "mssdemux", "mssdemux2", "gesdemux"];
     static GST_OK: OnceLock<bool> = OnceLock::new();
-    *GST_OK.get_or_init(|| gst::init().is_ok())
+    *GST_OK.get_or_init(|| {
+        let ok = gst::init().is_ok();
+        for demuxer in ELSEWHERE.iter().filter(|_| ok).filter_map(|name| gst::ElementFactory::find(name)) {
+            demuxer.set_rank(gst::Rank::NONE);
+        }
+        ok
+    })
 }
 
 pub fn is_available() -> bool {

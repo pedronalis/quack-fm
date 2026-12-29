@@ -7,6 +7,8 @@ use qk_ui::{ArchiveEntry, PreviewBody, TorrentInfo};
 
 use super::archive::MAX_ENTRIES;
 
+pub const MAX_TRACKERS: usize = 256;
+
 /// A .torrent is metadata: anything larger is not one.
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 /// Lists nested deeper than this are refused rather than followed.
@@ -154,7 +156,6 @@ fn parse(bytes: &[u8]) -> Option<TorrentInfo> {
         }
     }
 
-    const MAX_TRACKERS: usize = 256;
     let mut trackers: Vec<String> = Vec::new();
     if let Some(Value::List(tiers)) = root.get("announce-list") {
         'tiers: for tier in tiers {

@@ -336,7 +336,7 @@ fn render_regular_thumbnail(root: &Path, job: &Job, stop: &AtomicBool) -> ThumbE
         };
     }
     let uri = file_uri(&path);
-    match render_with_stop(&path, source, request.size.pixels(), Some(stop)) {
+    match render_apart(&path, source, request.size.pixels(), stop) {
         Rendered::Picture { image: rgba, length_ms, source_size } => {
             let file = cache_path(root, &path, request.size);
             let _ = write_cached(&file, &uri, mtime, &rgba, length_ms, source_size);
@@ -431,6 +431,68 @@ pub fn decode_image_bytes(bytes: &[u8]) -> Option<image::DynamicImage> {
     let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
     image.apply_orientation(orientation);
     Some(image)
+}
+
+/// Longer than any decoder's own limit, with room for a disk to wake up.
+const WORKER_TIMEOUT: Duration = Duration::from_secs(60);
+/// The job a worker does for [`render_apart`]; its argument is the longest side.
+pub const WORKER_JOB: &str = "thumb";
+/// How it ended (1), width, height (4 each), running time (8), the source's own size (4 each).
+const ANSWER_HEADER: usize = 25;
+
+/// [`render_with_stop`] in a confined process, wherever there is one.
+fn render_apart(path: &Path, source: ThumbSource, max: u32, stop: &AtomicBool) -> Rendered {
+    use crate::sandbox::{self, Outcome};
+    if !sandbox::available() {
+        return render_with_stop(path, source, max, Some(stop));
+    }
+    let largest = ANSWER_HEADER + (max * max * 4) as usize;
+    match sandbox::run(&[WORKER_JOB.into(), max.to_string().into()], &[path], WORKER_TIMEOUT, largest, Some(stop)) {
+        Outcome::Done(answer) => from_worker(&answer, max).unwrap_or(Rendered::Broken),
+        Outcome::Crashed(_) => Rendered::Broken,
+        Outcome::Stopped(_) => Rendered::Later,
+    }
+}
+
+/// Worker side of [`render_apart`]: the header of the answer and its pixels.
+pub fn worker_answer(path: &Path, max: u32) -> (Vec<u8>, Vec<u8>) {
+    match source_for(path).map_or(Rendered::Broken, |source| render_with_stop(path, source, max, None)) {
+        Rendered::Picture { image, length_ms, source_size } => {
+            let [width, height] = source_size.unwrap_or_default();
+            let mut header = vec![2];
+            header.extend(image.width().to_le_bytes());
+            header.extend(image.height().to_le_bytes());
+            header.extend(length_ms.unwrap_or(u64::MAX).to_le_bytes());
+            header.extend(width.to_le_bytes());
+            header.extend(height.to_le_bytes());
+            (header, image.into_raw())
+        }
+        Rendered::Later => (vec![1], Vec::new()),
+        Rendered::Broken => (vec![0], Vec::new()),
+    }
+}
+
+/// `None` when the answer does not add up. A side past `max` counts: no
+/// graphics card takes any size, and one that is refused ends the app.
+fn from_worker(answer: &[u8], max: u32) -> Option<Rendered> {
+    match answer.first()? {
+        0 => return Some(Rendered::Broken),
+        1 => return Some(Rendered::Later),
+        _ => {}
+    }
+    let (header, pixels) = answer.split_at_checked(ANSWER_HEADER)?;
+    let int = |at: usize| u32::from_le_bytes(header[at..at + 4].try_into().unwrap_or_default());
+    let length = u64::from_le_bytes(header[9..17].try_into().unwrap_or_default());
+    let (width, height) = (int(1), int(5));
+    let fits = |side: u32| (1..=max).contains(&side);
+    if !fits(width) || !fits(height) || width as usize * height as usize * 4 != pixels.len() {
+        return None;
+    }
+    Some(Rendered::Picture {
+        image: image::RgbaImage::from_raw(width, height, pixels.to_vec())?,
+        length_ms: (length != u64::MAX).then_some(length),
+        source_size: Some([int(17), int(21)]).filter(|size| !size.contains(&0)),
+    })
 }
 
 #[cfg(test)]
@@ -583,7 +645,17 @@ pub fn svg_file(path: &Path, max: u32) -> Option<(image::DynamicImage, [f32; 2])
 /// for itself. Pictures inside it come only from the drawing (data URLs): an
 /// `href` to another file or to the network is never followed.
 pub fn svg_data(data: &[u8], max: u32) -> Option<(image::DynamicImage, [f32; 2])> {
+    if !needs_fonts(data) {
+        return svg_data_without_fonts(data, max);
+    }
     svg_data_with_fonts(data, max, font_db())
+}
+
+/// Whether an SVG may hold text. A scan of the system's fonts costs more than
+/// most drawings, and a compressed or embedded one cannot be looked into.
+fn needs_fonts(data: &[u8]) -> bool {
+    data.starts_with(&[0x1f, 0x8b])
+        || [&b"<text"[..], b":text", b"data:image/svg"].iter().any(|mark| data.windows(mark.len()).any(|at| at == *mark))
 }
 
 /// Renders embedded path-only artwork without scanning system fonts. SVGs that
@@ -632,17 +704,17 @@ fn svg_data_with_fonts(
 pub(crate) struct ScratchDir(PathBuf);
 
 impl ScratchDir {
+    /// Where these folders go, the preferred place first.
+    pub(crate) fn bases() -> Vec<PathBuf> {
+        let mut bases: Vec<PathBuf> = std::env::var_os("XDG_RUNTIME_DIR").into_iter().map(PathBuf::from).collect();
+        bases.push(std::env::temp_dir());
+        bases.dedup();
+        bases
+    }
+
     pub(crate) fn new(kind: &str) -> Option<Self> {
         use std::os::unix::ffi::{OsStrExt, OsStringExt};
-        let mut bases = Vec::with_capacity(2);
-        if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
-            bases.push(PathBuf::from(runtime));
-        }
-        let tmp = std::env::temp_dir();
-        if bases.last().is_none_or(|b| b != &tmp) {
-            bases.push(tmp);
-        }
-        for base in bases {
+        for base in Self::bases() {
             let template = base.join(format!("quack-{kind}-XXXXXX"));
             let mut bytes = template.as_os_str().as_bytes().to_vec();
             bytes.push(0);
@@ -663,18 +735,35 @@ impl ScratchDir {
 
 impl Drop for ScratchDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        remove_scratch(&self.0);
     }
+}
+
+/// A worker may leave folders that nobody can enter: those are opened first.
+pub(crate) fn remove_scratch(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if std::fs::remove_dir_all(dir).is_ok() {
+        return;
+    }
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let _ = std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700));
+        let entries = std::fs::read_dir(&folder).into_iter().flatten().flatten();
+        folders.extend(entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())).map(|entry| entry.path()));
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Longest a single page render may take.
 const PDF_TIMEOUT: Duration = Duration::from_secs(15);
 
 fn pdf_with_stop(path: &Path, max: u32, stop: Option<&AtomicBool>) -> Result<image::DynamicImage, Rendered> {
-    use std::os::unix::process::CommandExt;
     let dir = ScratchDir::new("pdf").ok_or(Rendered::Later)?;
     let prefix = dir.path().join("page");
-    let mut child = Command::new("pdftoppm")
+    let mut command = Command::new("pdftoppm");
+    qk_core::procutil::die_with_parent(&mut command);
+    qk_core::procutil::own_group(&mut command);
+    let mut child = command
         .args([
             "-png",
             "-singlefile",
@@ -691,7 +780,6 @@ fn pdf_with_stop(path: &Path, max: u32, stop: Option<&AtomicBool>) -> Result<ima
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .process_group(0)
         .spawn()
         .map_err(|_| Rendered::Later)?;
     let status = wait_group_with_timeout_cancel(&mut child, PDF_TIMEOUT, stop);
@@ -759,7 +847,6 @@ fn magick_render_with_stop(
     max: u32,
     stop: Option<&AtomicBool>,
 ) -> Result<(image::DynamicImage, [u32; 2]), Rendered> {
-    use std::os::unix::process::CommandExt;
     let dir = ScratchDir::new("magick").ok_or(Rendered::Later)?;
     let ext = path.extension().map(|ext| ext.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let safe_ext: String = ext.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect();
@@ -787,7 +874,10 @@ fn magick_render_with_stop(
     let flatten: &[&str] = if layers { &["-background", "none", "-flatten"] } else { &[] };
     let policy_path = dir.path().join("policy.xml");
     let _ = std::fs::write(&policy_path, MAGICK_POLICY_XML);
-    let mut child = Command::new(qk_core::actions::magick_path())
+    let mut command = Command::new(qk_core::actions::magick_path());
+    qk_core::procutil::die_with_parent(&mut command);
+    qk_core::procutil::own_group(&mut command);
+    let mut child = command
         .env("MAGICK_CONFIGURE_PATH", dir.path())
         .args([
             "-limit", "memory", "512MiB",
@@ -807,7 +897,6 @@ fn magick_render_with_stop(
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .process_group(0)
         .spawn()
         .map_err(|_| Rendered::Later)?;
     let status = wait_group_with_timeout_cancel(&mut child, MAGICK_TIMEOUT, stop);
@@ -882,6 +971,11 @@ fn wait_with_timeout_using(
             // SAFETY: poll points at one initialized descriptor for the entire call.
             let status = unsafe { libc::poll(&mut poll, 1, millis.min(i32::MAX as u128) as i32) };
             if status > 0 {
+                if kill_group {
+                    // SAFETY: nobody reaped the child yet, so the group id is still its own.
+                    // What it left running has nobody to answer to.
+                    unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+                }
                 break child.wait().ok();
             }
             if status == 0 {
@@ -901,16 +995,15 @@ fn wait_with_timeout_using(
         if kill_group {
             // SAFETY: pgid is the live, unreaped child's process group from `.process_group(0)`.
             unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
-        } else {
-            let _ = child.kill();
         }
-        let _ = child.wait();
+        qk_core::procutil::end(child);
     }
     result
 }
 
 /// Prefer a non-reaping wait, keeping the child's PID until the owner handles
 /// the deadline. If waitid is unavailable, fall back to Child::wait on a helper.
+/// A confined process never gets here: a kernel with Landlock has pidfd_open.
 fn wait_without_pidfd(
     child: &mut std::process::Child,
     timeout: Duration,
@@ -978,7 +1071,13 @@ fn wait_without_pidfd_using(
         }
     });
     match completed {
-        Some(true) => child.wait().ok(),
+        Some(true) => {
+            if kill_group {
+                // SAFETY: waitid left the child unreaped, so the group id is still its own.
+                unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
+            }
+            child.wait().ok()
+        }
         None => { let _ = child.wait(); None }
         Some(false) => {
             // Some kernels/sandboxes reject waitid even though waitpid works.
@@ -1713,6 +1812,35 @@ mod tests {
         let alias = ThumbRequest { path: alias, ..request };
         assert!(matches!(answer(&dir.join("cache"), &alias), ThumbEvent::Failed(_)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_scratch_folder_goes_whatever_was_left_in_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = ScratchDir::new("scratch-test").unwrap();
+        let (path, closed) = (dir.path().to_path_buf(), dir.path().join("a/b"));
+        std::fs::create_dir_all(closed.join("c")).unwrap();
+        for folder in [&closed, &path] {
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        drop(dir);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_worker_cannot_answer_more_than_it_was_asked() {
+        let answer = |width: u32, height: u32, pixels: usize| {
+            let mut answer = vec![2];
+            answer.extend(width.to_le_bytes());
+            answer.extend(height.to_le_bytes());
+            answer.resize(ANSWER_HEADER + pixels, 0);
+            from_worker(&answer, 256)
+        };
+        assert!(matches!(answer(256, 1, 1024), Some(Rendered::Picture { .. })));
+        // The first has the bytes of a 256 × 256, and a side no graphics card takes.
+        for (width, height, pixels) in [(65536, 1, 262_144), (1, 257, 1028), (0, 1, 0), (2, 2, 15)] {
+            assert!(answer(width, height, pixels).is_none(), "{width} × {height}");
+        }
     }
 
     #[test]

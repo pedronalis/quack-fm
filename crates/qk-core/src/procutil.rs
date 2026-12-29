@@ -2,7 +2,11 @@
 
 use std::io;
 use std::os::unix::process::CommandExt;
-use std::process::Command;
+use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Set once in a confined process, which may neither start a group nor signal anyone.
+static ONE_GROUP: AtomicBool = AtomicBool::new(false);
 
 /// Sends `SIGKILL` to the child if its spawning parent exits, guarding the
 /// `fork` -> `prctl` race by re-checking `getppid()` right after `prctl`.
@@ -19,6 +23,28 @@ pub fn die_with_parent(command: &mut Command) {
             }
             Ok(())
         });
+    }
+}
+
+/// From here on every program stays in this process's group, which whoever
+/// started it ends as a whole.
+pub fn keep_one_group() {
+    ONE_GROUP.store(true, Ordering::Relaxed);
+}
+
+/// Gives the program a process group of its own, to be ended with all it started.
+pub fn own_group(command: &mut Command) {
+    if !ONE_GROUP.load(Ordering::Relaxed) {
+        command.process_group(0);
+    }
+}
+
+/// Ends a program this process started and reaps it. A confined process may
+/// not signal it: then it is left behind, and goes with the group or its parent.
+pub fn end(child: &mut Child) {
+    drop(child.stdout.take());
+    if child.kill().is_ok() {
+        let _ = child.wait();
     }
 }
 

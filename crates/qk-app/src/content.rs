@@ -417,6 +417,10 @@ pub fn run_pre(file: &Path) -> i32 {
     if std::os::unix::process::parent_id() != parent {
         return 1;
     }
+    // Only where the kernel has no Landlock does the search read the PDF as before.
+    if qk_media::sandbox::confine(&[file.to_path_buf()], None).is_err() && qk_media::sandbox::available() {
+        return 1;
+    }
     let mut command = Command::new("pdftotext");
     command
         .args(["-q", "-l", "40", "--"])
@@ -428,8 +432,7 @@ pub fn run_pre(file: &Path) -> i32 {
     die_with_parent(&mut command);
     let Ok(mut child) = command.spawn() else { return 1 };
     let Some(mut stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
+        qk_core::procutil::end(&mut child);
         return 1;
     };
     let (tx, rx) = mpsc::channel();
@@ -442,13 +445,11 @@ pub fn run_pre(file: &Path) -> i32 {
     let deadline = Instant::now() + Duration::from_secs(10);
     let bytes = loop {
         if let Ok(bytes) = rx.try_recv() {
-            let _ = child.kill();
-            let _ = child.wait();
+            qk_core::procutil::end(&mut child);
             break bytes;
         }
         if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+            qk_core::procutil::end(&mut child);
             return 1;
         }
         thread::sleep(Duration::from_millis(15));

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use egui::{ColorImage, TextureHandle};
+use serde::{Deserialize, Serialize};
 
 /// Facts about a file that the listing does not carry.
 #[derive(Clone, Debug, Default)]
@@ -39,17 +40,21 @@ pub struct FileFacts {
 pub type AnimatedFrames = Arc<Vec<(Arc<ColorImage>, Duration)>>;
 pub type AnimatedTextures = (Vec<(TextureHandle, Duration)>, [usize; 2]);
 
-#[derive(Clone, Debug)]
+/// Serialized without its pictures: from the process that decodes the file
+/// they come beside it, as raw pixels.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum PreviewBody {
     /// A picture, downscaled for display; `source` is the original size.
     /// `image` is released once uploaded to a GPU texture.
     Image {
+        #[serde(skip)]
         image: Option<Arc<ColorImage>>,
         source: [usize; 2],
     },
     /// An animated picture (GIF) with per-frame durations.
     /// `frames` is released once uploaded to GPU textures.
     Animated {
+        #[serde(skip)]
         frames: Option<AnimatedFrames>,
         delays: Vec<Duration>,
         source: [usize; 2],
@@ -57,6 +62,7 @@ pub enum PreviewBody {
     /// One rendered page of a PDF.
     /// `image` is released once uploaded to a GPU texture.
     Pdf {
+        #[serde(skip)]
         image: Option<Arc<ColorImage>>,
         page: u32,
         pages: u32,
@@ -80,7 +86,7 @@ pub enum PreviewBody {
 }
 
 /// A Markdown file, read into blocks; `source` is the text as written.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MarkdownDoc {
     pub blocks: Vec<MdBlock>,
     pub source: Arc<str>,
@@ -88,7 +94,7 @@ pub struct MarkdownDoc {
     pub lines: usize,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum MdBlock {
     Heading { level: u8, spans: Vec<MdSpan> },
     Paragraph(Vec<MdSpan>),
@@ -102,7 +108,7 @@ pub enum MdBlock {
 }
 
 /// A run of text in one style.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MdSpan {
     pub text: String,
     pub strong: bool,
@@ -112,7 +118,7 @@ pub struct MdSpan {
 
 /// One file or folder inside an archive or a torrent. The path is as the
 /// archive spells it, decoded for drawing only: nothing is ever opened by it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArchiveEntry {
     pub path: String,
     pub size: u64,
@@ -121,7 +127,7 @@ pub struct ArchiveEntry {
 
 /// The entries of an archive, the first ones when it holds many; `count`
 /// and `total` (bytes uncompressed) cover all of them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArchiveTree {
     pub entries: Vec<ArchiveEntry>,
     pub total: u64,
@@ -133,7 +139,7 @@ pub struct ArchiveTree {
     pub partial: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TorrentInfo {
     pub name: String,
     pub total: u64,
@@ -167,7 +173,7 @@ impl ArchiveEntry {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AudioFacts {
     /// Loudness of each slice of the song, 0 to 1.
     pub peaks: Vec<f32>,
@@ -178,6 +184,7 @@ pub struct AudioFacts {
     pub by: Option<String>,
     pub rate: Option<u32>,
     pub bits: Option<u32>,
+    #[serde(skip)]
     pub cover: Option<Arc<ColorImage>>,
 }
 

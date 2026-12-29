@@ -15,8 +15,7 @@ struct Process(Child);
 impl Drop for Process {
     fn drop(&mut self) {
         // Only our own child, including all error and cancellation paths.
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        crate::procutil::end(&mut self.0);
     }
 }
 fn password_flag(password: Option<&SecretString>, rar: bool) -> Option<OsString> {

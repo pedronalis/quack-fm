@@ -8,7 +8,9 @@ Only the latest release gets fixes. I maintain Quack by myself, so an answer can
 
 Where a problem is most likely:
 
-- previews and thumbnails, which read files you may not trust and don't run in a sandbox yet
+- previews and thumbnails, which read files you may not trust. A separate process does it, and it shouldn't reach your other files or the network
+- video and audio playback, which still happens inside the app
+- Git status, which runs `git` in folders you may not trust
 - archives, when extracting could write outside the chosen folder
 - custom actions, which run a program with the names of your files as arguments
 - the D-Bus services that open folders and answer Open and Save dialogs

@@ -87,6 +87,8 @@ As setas passam para o próximo arquivo sem fechar a janela.
 | ZIP, TAR, 7z, RAR, ISO | Os arquivos de dentro, sem extrair |
 | EPUB, fontes, torrents | Capa, título e autor; uma amostra da fonte; os arquivos e trackers |
 
+Cada arquivo abre num processo separado, que não lê os seus outros arquivos nem usa a rede. Quem garante isso é o Linux, pelo Landlock, a partir do kernel 5.13. Sem Landlock, a prévia abre dentro do app.
+
 <p align="center"><img alt="Quick Look com uma pintura numa janela grande por cima da lista de arquivos" src="site/assets/pt/quick-look.webp" width="900"></p>
 
 ## Busca
@@ -213,7 +215,8 @@ O Quack chama estes programas quando estão instalados. Se um deles falta, só p
 
 - Só x86-64. Ainda não tem versão para ARM.
 - Substituir um arquivo apaga o antigo na hora. Ele não vai para a lixeira e o desfazer não traz de volta. Vale o mesmo para os arquivos substituídos quando você junta duas pastas.
-- A prévia ainda não roda isolada do resto do sistema. Cuidado com arquivo em que você não confia.
+- Vídeo e áudio tocam dentro do app, fora do processo separado que as outras prévias usam. Cuidado com arquivo em que você não confia.
+- Vídeo que só a sua placa de vídeo decodifica toca, mas fica sem miniatura: o processo separado não tem acesso à placa.
 - O índice ocupa espaço. O meu tem 3 milhões de arquivos e pastas e pesa 1,75 GB.
 - A interface só existe em inglês e português.
 - Não testei com leitor de tela.

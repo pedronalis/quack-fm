@@ -14,6 +14,7 @@ qk-core = { path = "../qk-core" }
 qk-index = { path = "../qk-index" }
 qk-media = { path = "../qk-media" }
 image.workspace = true
+serde.workspace = true
 
 [dev-dependencies]
 ab_glyph = "0.2"

@@ -119,9 +119,11 @@ fn unrar(
     max_bytes: u64,
     stop: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<Vec<u8>, ComicErr> {
-    use std::os::unix::process::CommandExt;
     use std::sync::{Arc, Mutex};
-    let mut child = Command::new("unrar")
+    let mut unrar = Command::new("unrar");
+    qk_core::procutil::die_with_parent(&mut unrar);
+    qk_core::procutil::own_group(&mut unrar);
+    let mut child = unrar
         .args(command)
         .args(["-p-", "-c-", "-@", "-cfg-", "--"])
         .arg(path)
@@ -129,7 +131,6 @@ fn unrar(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .process_group(0)
         .spawn()
         .map_err(|_| ComicErr::Later)?;
     let pgid = child.id() as libc::pid_t;

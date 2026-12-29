@@ -20,6 +20,7 @@ mod portal;
 mod picker;
 mod preview_details;
 mod preview_load;
+mod preview_worker;
 mod selection;
 mod service;
 mod suggest;
@@ -42,8 +43,11 @@ fn main() -> eframe::Result {
     match std::env::args_os().nth(1).as_deref().and_then(std::ffi::OsStr::to_str) {
         Some("-h" | "--help") => { println!("{USAGE}"); return Ok(()) }
         Some("-V" | "--version") => { println!("quack {}", env!("CARGO_PKG_VERSION")); return Ok(()) }
+        Some(qk_media::sandbox::WORKER_ARG) => preview_worker::main(),
         _ => {}
     }
+    // Previews open files in confined copies of this program, whichever is running.
+    qk_media::sandbox::enable("/proc/self/exe");
     // rg runs this binary on each PDF of a search inside files.
     if std::env::var_os("QUACK_RG_PRE").is_some() {
         let file = std::env::args_os().nth(1).unwrap_or_default();
@@ -107,8 +111,12 @@ fn main() -> eframe::Result {
 /// GStreamer's first init scans plugins and must not interleave with a frame.
 pub(crate) fn warm_media() {
     std::thread::spawn(|| {
-        qk_media::warm_up_fonts();
+        // A confined preview loads the fonts itself, when its drawing has text.
+        if !qk_media::sandbox::available() {
+            qk_media::warm_up_fonts();
+        }
         let _ = qk_media::warm_up();
+        qk_media::sandbox::clear_leftovers();
     });
 }
 

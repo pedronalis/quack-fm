@@ -388,11 +388,27 @@ pub fn folder(path: &Path, facts: &mut FileFacts) {
     }
 }
 
-/// The summed length of `files`; true when time ran out before the end.
+/// The job a worker does for [`running_time`].
+pub const CLIPS_JOB: &str = "clips";
+
+/// [`clips_time`] in a confined process, wherever there is one.
 fn running_time(files: &[std::path::PathBuf]) -> Option<(Duration, bool)> {
+    use qk_media::sandbox::{self, Outcome};
     if files.is_empty() {
         return None;
     }
+    if !sandbox::available() {
+        return clips_time(files);
+    }
+    let paths: Vec<&Path> = files.iter().map(|file| file.as_path()).collect();
+    match sandbox::run(&[CLIPS_JOB.into()], &paths, FOLDER_MEDIA_TIME * 4, 1024, None) {
+        Outcome::Done(answer) => serde_json::from_slice(&answer).ok()?,
+        Outcome::Crashed(_) | Outcome::Stopped(_) => None,
+    }
+}
+
+/// The summed length of `files`; true when time ran out before the end.
+pub fn clips_time(files: &[std::path::PathBuf]) -> Option<(Duration, bool)> {
     let discoverer = details::MediaDiscoverer::new(FOLDER_PER_FILE)?;
     let deadline = Instant::now() + FOLDER_MEDIA_TIME;
     let mut sum = Duration::ZERO;

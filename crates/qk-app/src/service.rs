@@ -1068,13 +1068,12 @@ impl Drop for Service {
 /// image header; only files a thumbnail could be made of are looked at.
 pub(super) fn add_media_facts(listing: &mut Listing) {
     let root = qk_media::thumb::default_cache_root();
-    for entry in &mut listing.entries {
-        if entry.kind != qk_core::EntryKind::File {
-            continue;
-        }
-        let Some(mtime) = entry.mtime else { continue };
-        entry.media = qk_media::listing_facts::read(&root, &entry.path, mtime)
-            .map(|facts| qk_core::MediaInfo { size: facts.size, length_ms: facts.length_ms });
+    let known = |entry: &qk_core::Entry| entry.mtime.filter(|_| entry.kind == qk_core::EntryKind::File);
+    let files: Vec<_> = listing.entries.iter().filter_map(|entry| Some((entry.path.as_path(), known(entry)?))).collect();
+    let mut facts = qk_media::listing_facts::read_all(&root, &files).into_iter();
+    for entry in listing.entries.iter_mut().filter(|entry| known(entry).is_some()) {
+        let facts = facts.next().flatten();
+        entry.media = facts.map(|facts| qk_core::MediaInfo { size: facts.size, length_ms: facts.length_ms });
     }
 }
 

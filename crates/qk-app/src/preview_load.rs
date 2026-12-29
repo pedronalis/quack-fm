@@ -1,5 +1,6 @@
 //! Decoding what the pane and Quick Look show. Runs on the preview worker only.
 
+pub mod apart;
 mod archive;
 mod csv;
 mod epub;
@@ -94,12 +95,12 @@ pub fn run_with_timeout_cancel(
     secs: u64,
     cancel_flag: Option<&std::sync::atomic::AtomicBool>,
 ) -> io::Result<Output> {
-    use std::os::unix::process::CommandExt;
     use std::os::unix::net::UnixStream;
     let (cancel, cancelled) = UnixStream::pair()?;
     let cancelled_out = cancelled.try_clone()?;
-    let mut child =
-        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn()?;
+    qk_core::procutil::die_with_parent(&mut command);
+    qk_core::procutil::own_group(&mut command);
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     // Closing this socket interrupts both pipe readers without polling. Even
     // a detached descendant retaining a pipe cannot exceed our deadline.
     let out = drain_output(child.stdout.take().expect("piped stdout"), cancelled_out);
@@ -222,24 +223,56 @@ pub struct Openers {
     /// Owner and group names by id, asked once each.
     names: HashMap<(&'static str, u32), String>,
     pdf: HashMap<PathBuf, PdfInfo>,
-    comics: HashMap<(PathBuf, Option<SystemTime>, u64), Arc<Vec<String>>>,
+    comics: HashMap<ComicKey, Arc<Vec<String>>>,
+}
+
+type ComicKey = (PathBuf, Option<SystemTime>, u64);
+
+fn comic_key(path: &Path) -> Option<ComicKey> {
+    std::fs::metadata(path).ok().map(|md| (path.to_path_buf(), md.modified().ok(), md.len()))
+}
+
+impl Openers {
+    fn remember_comic(&mut self, key: ComicKey, names: Arc<Vec<String>>) {
+        if self.comics.len() >= 64 {
+            if let Some(evict) = self.comics.keys().next().cloned() {
+                self.comics.remove(&evict);
+            }
+        }
+        self.comics.insert(key, names);
+    }
+
+    fn remember_pdf(&mut self, path: &Path, pages: u32, paper: Option<String>) {
+        remember_pdf(&mut self.pdf, path, PdfInfo { identity: PdfIdentity::read(path), pages, paper });
+    }
 }
 
 pub fn load(path: &Path, kind: EntryKind, page: u32, openers: &mut Openers) -> Preview {
     let mut facts = facts(path, openers);
-    if kind != EntryKind::Dir {
-        facts.open_with = openers.lookup(path);
+    if kind == EntryKind::Dir {
+        if page == 0 {
+            crate::preview_details::folder(path, &mut facts);
+        }
+        return Preview { body: PreviewBody::Folder, facts, small: None };
     }
-    let body = if kind == EntryKind::Dir {
-        PreviewBody::Folder
-    } else if !std::fs::metadata(path).is_ok_and(|md| md.is_file()) {
-        PreviewBody::Nothing(tr!("Special file — no preview", "Arquivo especial — sem prévia").to_string())
+    facts.open_with = openers.lookup(path);
+    let (body, small) = if !std::fs::metadata(path).is_ok_and(|md| md.is_file()) {
+        (PreviewBody::Nothing(tr!("Special file — no preview", "Arquivo especial — sem prévia").to_string()), None)
+    } else if qk_media::sandbox::available() {
+        apart::decode(path, page, &mut facts, openers)
     } else {
-        body(path, page, &mut facts, openers)
+        decode(path, page, &mut facts, openers)
     };
+    Preview { body, facts, small }
+}
+
+/// All that comes from inside a file: its body, what `facts` says of it and
+/// the reduced picture. Behind [`apart`] wherever a process can be confined.
+fn decode(path: &Path, page: u32, facts: &mut FileFacts, openers: &mut Openers) -> (PreviewBody, Option<Arc<ColorImage>>) {
+    let body = body(path, page, facts, openers);
     // The pane's sections, once per file (later pages are Quick Look's).
     if page == 0 {
-        details(path, kind, &body, &mut facts);
+        details(path, &body, facts);
     }
     let small = match &body {
         PreviewBody::Image { image: Some(image), .. } | PreviewBody::Pdf { image: Some(image), .. } => reduced(image, SMALL_SIDE),
@@ -248,14 +281,11 @@ pub fn load(path: &Path, kind: EntryKind, page: u32, openers: &mut Openers) -> P
         PreviewBody::Video if page == 0 => qk_media::thumb::video_frame(path).map(|frame| Arc::new(fit(frame, SMALL_SIDE))),
         _ => None,
     };
-    Preview { body, facts, small }
+    (body, small)
 }
 
-fn details(path: &Path, kind: EntryKind, body: &PreviewBody, facts: &mut FileFacts) {
+fn details(path: &Path, body: &PreviewBody, facts: &mut FileFacts) {
     use crate::preview_details as d;
-    if kind == EntryKind::Dir {
-        return d::folder(path, facts);
-    }
     let ext = extension(path);
     match body {
         // A book's cover or a font's sample is no photo.
@@ -442,23 +472,16 @@ fn animated_webp(path: &Path, facts: &mut FileFacts) -> Option<PreviewBody> {
 
 /// A comic book page by page, the way a PDF is shown.
 fn comic(path: &Path, page: u32, openers: &mut Openers) -> Option<PreviewBody> {
-    const COMIC_CACHE_CAP: usize = 64;
-    let key = std::fs::metadata(path).ok().map(|md| (path.to_path_buf(), md.modified().ok(), md.len()));
-    let pages = match &key {
-        Some(k) => match openers.comics.get(k) {
-            Some(cached) => Arc::clone(cached),
-            None => {
-                let list = Arc::new(qk_media::comic::pages(path)?);
-                if openers.comics.len() >= COMIC_CACHE_CAP {
-                    if let Some(evict) = openers.comics.keys().next().cloned() {
-                        openers.comics.remove(&evict);
-                    }
-                }
-                openers.comics.insert(k.clone(), Arc::clone(&list));
-                list
+    let key = comic_key(path);
+    let pages = match key.as_ref().and_then(|key| openers.comics.get(key)) {
+        Some(cached) => Arc::clone(cached),
+        None => {
+            let list = Arc::new(qk_media::comic::pages(path)?);
+            if let Some(key) = key {
+                openers.remember_comic(key, Arc::clone(&list));
             }
-        },
-        None => Arc::new(qk_media::comic::pages(path)?),
+            list
+        }
     };
     let count = u32::try_from(pages.len()).ok().filter(|n| *n > 0)?;
     let page = page.min(count - 1);
@@ -663,9 +686,13 @@ fn pdf_info(path: &Path, cache: &mut HashMap<PathBuf, PdfInfo>) -> (u32, Option<
         }
     }
     let pages = pages.max(1);
-    if cache.len() >= 24 { cache.clear(); }
-    cache.insert(path.to_path_buf(), PdfInfo { identity, pages, paper: paper.clone() });
+    remember_pdf(cache, path, PdfInfo { identity, pages, paper: paper.clone() });
     (pages, paper)
+}
+
+fn remember_pdf(cache: &mut HashMap<PathBuf, PdfInfo>, path: &Path, info: PdfInfo) {
+    if cache.len() >= 24 { cache.clear(); }
+    cache.insert(path.to_path_buf(), info);
 }
 
 fn pdf(path: &Path, page: u32, cache: &mut HashMap<PathBuf, PdfInfo>) -> PreviewBody {
@@ -698,7 +725,11 @@ pub fn extract_pdf_text_cancelable(
     path: &Path,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<Arc<str>, String> {
-    extract_pdf_text_inner(path, Some(cancel))
+    if qk_media::sandbox::available() {
+        apart::pdf_text(path, cancel)
+    } else {
+        extract_pdf_text_inner(path, Some(cancel))
+    }
 }
 
 fn extract_pdf_text_inner(

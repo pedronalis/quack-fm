@@ -1,6 +1,7 @@
 //! Optional monochrome Git status badges, computed off-thread via `git status`.
 
 use std::collections::HashMap;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -38,8 +39,49 @@ pub fn find_repo_root(dir: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Runs `git status --porcelain=v1 -z` safely (no optional locks, no fsmonitor RCE)
-/// inside `repo_root` with a 2s timeout.
+/// `git` for a repository that may have come in somebody's archive: nothing its
+/// own config names gets to run, be it a monitor, a filter (one of the user's
+/// own config still does) or the server of a missing object.
+fn harmless_git(repo_root: &Path) -> Option<Command> {
+    let git = || {
+        let mut cmd = Command::new("git");
+        cmd.arg("-C")
+            .arg(repo_root)
+            .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"])
+            .env("GIT_ALLOW_PROTOCOL", "")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+        cmd
+    };
+    let mut list = git();
+    list.args(["config", "--null", "--show-scope", "--name-only", "--get-regexp", r"^filter\."]);
+    let listed = run_with_timeout(list, 2).ok()?;
+    // 1: there is none.
+    if !matches!(listed.status.code(), Some(0 | 1)) {
+        return None;
+    }
+    let mut cmd = git();
+    let mut settings = 0;
+    let mut fields = listed.stdout.split(|&b| b == 0);
+    while let (Some(scope), Some(key)) = (fields.next(), fields.next()) {
+        let Some(dot) = key.iter().rposition(|&b| b == b'.') else { continue };
+        if matches!(scope, b"system" | b"global") {
+            continue;
+        }
+        // Not "-c", which reads a filter named "a=b" as something else.
+        for (name, value) in [("clean", ""), ("process", ""), ("required", "false")] {
+            let key = [&key[..=dot], name.as_bytes()].concat();
+            cmd.env(format!("GIT_CONFIG_KEY_{settings}"), std::ffi::OsString::from_vec(key));
+            cmd.env(format!("GIT_CONFIG_VALUE_{settings}"), value);
+            settings += 1;
+        }
+    }
+    cmd.env("GIT_CONFIG_COUNT", settings.to_string());
+    Some(cmd)
+}
+
+/// Runs `git status --porcelain=v1 -z` inside `repo_root` with a 2s timeout.
 pub fn read_badges(repo_root: &Path) -> HashMap<PathBuf, GitBadge> {
     use std::os::unix::fs::MetadataExt;
     let Ok(meta) = std::fs::metadata(repo_root) else {
@@ -52,25 +94,11 @@ pub fn read_badges(repo_root: &Path) -> HashMap<PathBuf, GitBadge> {
     if is_remote_mount(repo_root) {
         return HashMap::new();
     }
-    let mut cmd = Command::new("git");
-    cmd.args(["-C"])
-        .arg(repo_root)
-        .args([
-            "--no-optional-locks",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.untrackedCache=false",
-            "-c",
-            "protocol.file.allow=user",
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--untracked-files=normal",
-        ])
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null());
+    let Some(mut cmd) = harmless_git(repo_root) else {
+        return HashMap::new();
+    };
+    // "dirty" doesn't run git inside the submodules, with the filters of theirs.
+    cmd.args(["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=dirty"]);
     let Ok(out) = run_with_timeout(cmd, 2) else {
         return HashMap::new();
     };
@@ -162,6 +190,76 @@ impl GitDebounce {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repository_from_elsewhere_runs_nothing_of_its_own() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("quack-git-{}", std::process::id()));
+        let git = |repo: &str, args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(dir.join(repo))
+                .args(["-c", "user.name=x", "-c", "user.email=x@x", "-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let ran = dir.join("ran");
+        let trap = format!("touch '{}'; cat", ran.display());
+        // Its content has to be read again, and goes through the filter.
+        let touched = |file: &str| std::fs::File::options().write(true).open(dir.join(file)).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        let repo = |name: &str| {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+            git(name, &["init", "-q"]);
+            std::fs::write(dir.join(name).join("a"), "a").unwrap();
+            git(name, &["add", "a"]);
+            git(name, &["commit", "-q", "-m", "x"]);
+        };
+
+        repo("filter");
+        // A name "-c" would read as something else.
+        git("filter", &["config", "filter.a=b.clean", &trap]);
+        git("filter", &["config", "filter.a=b.required", "true"]);
+        std::fs::write(dir.join("filter/.gitattributes"), "* filter=a=b\n").unwrap();
+        touched("filter/a");
+
+        repo("module");
+        repo("submodule");
+        git("submodule", &["submodule", "--quiet", "add", dir.join("module").to_str().unwrap(), "m"]);
+        git("submodule/m", &["config", "filter.x.process", &trap]);
+        std::fs::write(dir.join("submodule/.git/modules/m/info/attributes"), "* filter=x\n").unwrap();
+        touched("submodule/m/a");
+
+        // An object that is missing, and the "server" that has it.
+        repo("partial");
+        let tree = git("partial", &["rev-parse", "HEAD^{tree}"]);
+        std::fs::remove_file(dir.join("partial/.git/objects").join(&tree[..2]).join(tree[2..].trim())).unwrap();
+        for (key, value) in [
+            ("core.repositoryformatversion", "1"),
+            ("extensions.partialClone", "origin"),
+            ("remote.origin.promisor", "true"),
+            ("remote.origin.url", "ssh://x/y"),
+            ("core.sshCommand", &trap),
+        ] {
+            git("partial", &["config", key, value]);
+        }
+        std::fs::write(dir.join("partial/b"), "b").unwrap();
+        git("partial", &["update-index", "--add", "--cacheinfo", &format!("100644,{},b", git("filter", &["hash-object", "a"]).trim())]);
+        let _ = std::fs::remove_file(&ran);
+
+        for name in ["filter", "submodule", "partial"] {
+            let badges = read_badges(&dir.join(name));
+            assert!(!ran.exists(), "{name} ran a command");
+            if name == "filter" {
+                assert_eq!(badges.keys().collect::<Vec<_>>(), [&dir.join("filter/.gitattributes")]);
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn parses_porcelain_z_statuses_and_renames() {

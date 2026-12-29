@@ -8,7 +8,7 @@ body:
     attributes:
       label: Quack version
       description: Run `quack --version`.
-      placeholder: quack 0.1.0
+      placeholder: quack 0.1.1
     validations:
       required: true
   - type: input
